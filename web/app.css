@@ -24,7 +24,7 @@ button,textarea{font:inherit;color:inherit}
 button{cursor:pointer;background:none;border:0;padding:0}
 svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 svg .fill{fill:currentColor;stroke:none}
-tr.hit td{background:#fff0b3;color:#143f45;font-weight:600}
+tr.hit td{color:#143f45;font-weight:600}
 ::selection{background:var(--amber);color:var(--amber-ink)}
 *{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 textarea,input{caret-color:var(--amber)}
@@ -288,3 +288,9 @@ details.meta[open] summary{margin-bottom:8px}
 .updbar .bar{margin-top:8px}.updline{margin-top:6px;font-size:12px;color:var(--mute)}.updline a{color:var(--mute)}
 /* one button to start afresh is enough: the one beside the box stands in when the logbook is closed */
 main:has(#side:not(.closed)) #topicBtn{display:none}
+/* the moment the page arrives: the sheet unrolls once, then the row that was used is marked across, like a highlighter */
+#refBody img.in{animation:dx-unroll .5s var(--ease)}
+@keyframes dx-unroll{from{clip-path:inset(0 0 100% 0);transform:translateY(-10px)}to{clip-path:inset(0);transform:none}}
+tr.hit td{background:linear-gradient(#fff0b3,#fff0b3) 0 0/100% 100% no-repeat;animation:dx-mark .45s var(--flow) .15s backwards}
+@keyframes dx-mark{from{background-size:0 100%}}
+.card.in .val strong{display:block;animation:dx-rise .5s var(--ease) 80ms backwards}

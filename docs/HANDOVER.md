@@ -28,12 +28,21 @@ Owner's rules that shape every decision:
 ## How an answer is made
 
 ```
-question -> rewrite follow-ups -> hybrid search (keywords + meaning)
-         -> code picks the table row/column, does percent arithmetic   (server/grounding.py)
-         -> code refuses if the library never mentions the subject
-         -> model writes the answer from the sources only               (PC model, or office model)
-         -> code checks every number against the sources -> stamp or red flag
+question -> follow-up completed by code ("what about M24?"); asked back when it could mean two things
+         -> hybrid search (keywords + meaning), code picks the table, row and column     (server/grounding.py)
+         -> code refuses: subject, size or range not in the library
+         -> code answers alone: one cell fits and every word of the question is accounted for
+         -> otherwise the model writes from a short prompt (matching row and text only)  (chat._lean_block)
+         -> code checks the draft BEFORE it is shown: numbers, row, column, units, rules, tolerances, grade codes
+         -> shown, or held back ("Not certain. Read the page.") with the page open beside it
 ```
+
+The draft is never on screen while it is written. The page highlighted beside the answer is the page the row came from.
+
+**Release rule.** `.github/workflows/answer-gate.yml` asks the shipped model 68 questions and fails if one wrong value is
+shown without a warning, or if fewer than 80 % are right. `release.yml` needs it, so a release with a wrong answer cannot
+be built. Add a question for every wrong answer found in use (`eval/run_eval.py`). It proves those questions only: it does
+not prove that a wrong answer is impossible.
 
 Design rule for `server/grounding.py`: when the code is not sure, it says nothing. A missing hint
 costs a little accuracy; a wrong hint puts a wrong number in front of an engineer.
@@ -163,6 +172,13 @@ ink tile. The Dexterity company marks are not used as the app icon.
 | Scanned textbook (445 pages) | Prose found and read in column order; exhibit dimensions only partly read | Same kind of local script, keyword search only, no model |
 | Private starter pack | Wrong key rejected, right key downloads and indexes | Against a local stand-in for the GitHub API, not against GitHub itself |
 
+### Interface cost (28 Dec 2026)
+
+Measured in headless Edge without a graphics card, all browser processes, percent of one core. Before: 37 % while an answer
+was worked out (endless animations, 60 redraws a second). After: 1 to 3 %. Rules that keep it so: no `infinite` animation in
+`web/app.css`; progress is redrawn once a second by the clock; `put()` redraws only what changed; polling stops while the
+window is hidden. The installed Rust app (24 Nov build) uses 97 MB of its own memory with its window open: 19 MB Rust, 78 MB WebView2.
+
 ## What has NOT been proven
 
 These are the reasons this handover exists. Each one needs a machine that can download and run things.
@@ -179,7 +195,7 @@ These are the reasons this handover exists. Each one needs a machine that can do
 - **Words run together in scanned text.** The bundled reader (RapidOCR 1.4.4, PP-OCRv4 models) often drops the spaces in English lines ("Theminimumcorrosionallowance"). Numbers are not affected, but keyword search cannot find those words and the passage is hard to read. Per-character positions are too rough to put the spaces back safely. Check how often this happens on the real scanned book before choosing a fix (an English recognition model, or splitting lines at blank pixel columns).
 - **Scan reader fixes in this change.** (a) RapidOCR shrank each page to about 90 dpi before looking for lines and silently missed whole lines of 10 pt print; `server/ocr.py` now sets `det_limit_side_len=1600` (+0.3 s a page). (b) `_readable` in `server/ingest.py` dropped scanned table rows made of numbers and short words ("Up to 15 24 8") while keeping their neighbours ("Above 15 48 16"), so a table looked complete with a row missing; such rows are now kept. `requirements.txt` now requires RapidOCR 1.4.x so running from source reads pages the same way as the installed program (1.4.x needs Python 3.12 or older).
 - **Wrong row with a green stamp (found on the real PC, guarded in this change).** Asked "How long is the hydrotest hold for a 10 m diameter tank?", the installed v1.0.10 answered **48 hours** (right: 24) with "numbers found in sources". The matcher had given the right row; a scanned copy of the same standard, read by v1.0.10 with the "Up to 15" row missing, was also among the sources and the model took 48 from it. Besides fixing the scan reader, `grounding.other_row_numbers` now flags any number the answer takes from a row the matcher ruled out, and the app shows "CHECK THE ROW" in red instead of the green stamp. It cannot help when the matcher picked no row. Numbers the user typed are never flagged. Known false alarm (1 of 30 in the evaluation): the follow-up "and for smaller ones?" is rewritten to a query that still says "above 15 m", the matcher picks the Above 15 row, and the correct 24 h answer gets the red flag.
-- **Wrong column.** The matcher picks rows, not columns. On the real pipe guide the model twice took the value from the wrong column (stainless instead of carbon steel; the wrong material in a sideways table) and nothing flagged it. Next deterministic step: when the question names exactly one column header ("carbon steel", "-29 C"), say "Value that answers the question" for that column only, as is already done for temperature-range headers.
+- **Wrong column (now checked: `wrong_column_numbers`, `table_fit`).** The matcher used to pick rows, not columns. On the real pipe guide the model twice took the value from the wrong column (stainless instead of carbon steel; the wrong material in a sideways table) and nothing flagged it. Next deterministic step: when the question names exactly one column header ("carbon steel", "-29 C"), say "Value that answers the question" for that column only, as is already done for temperature-range headers.
 - **Page view blocked while a big PDF is read (fixed in this change).** Indexing held the PyMuPDF lock for a whole document, so every citation page image in the app hung for the 45 minutes the scanned book takes. `parse_pdf` now lets go of the lock between pages; on the real PC a page image now comes back in 0.6 s while the book is being read.
 - **GPU check leaves no reason.** On the GT 710 the GPU test fails (`ErrorDeviceLost`) and `settings.json` records `gpu_s: null` with no note, so nobody can tell later why the CPU was chosen.
 - **Data folders follow `%LOCALAPPDATA%`.** Both programs keep the model (1.1 GB), index and page cache under the user's profile on C:. They can be moved only with environment variables (`DATA_DIR`, `LIBRARY_DIR` for the Library, `DEXMENTOR_HOME` for the engineer app); the installers do not ask.

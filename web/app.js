@@ -484,7 +484,7 @@ async function openSource(s, move = false) {
 function label() { $('pgLabel').textContent = `${pad(ref.page)} / ${ref.pages ? pad(ref.pages) : '--'}`; $('prevPg').disabled = ref.page <= 1; $('nextPg').disabled = !!ref.pages && ref.page >= ref.pages; }
 function showPage() {
   const hl = ref.page === ref.home ? `?chunk=${ref.chunkId}` : '';
-  $('refBody').innerHTML = `<img alt="Page ${ref.page}" src="api/docs/${ref.docId}/page/${ref.page}.png${hl}">`;
+  $('refBody').innerHTML = `<img alt="Page ${ref.page}" onload="this.className='in'" src="api/docs/${ref.docId}/page/${ref.page}.png${hl}">`;
   $('refBody').scrollTop = 0; label();
 }
 $('prevPg').onclick = () => { if (ref && ref.page > 1) { ref.page--; showPage(); } };
