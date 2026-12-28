@@ -1,5 +1,6 @@
 """The question-answering pipeline: understand the question, find sources, teach from them."""
 import asyncio
+import os
 import re
 
 from . import config, grounding, ingest, llm, store
@@ -76,6 +77,24 @@ def _source_block(chunks, question):
     return "\n\n".join(parts + [h for h in dict.fromkeys(helps) if h])
 
 
+def _lean(chunks, question):
+    """TRIAL: what the PC model reads. The matched row without its neighbours, plus the text printed with that table;
+    with no matched row, the two best passages. Checks still use the full sources."""
+    blocks = re.split(r"\n\n(?=\[\d\] )", _source_block(chunks, question).split("\n\nARITHMETIC HELP")[0])
+    hit = [i for i, b in enumerate(blocks) if "Row that matches the question:" in b][:2]
+    if hit:
+        pages = {(chunks[i]["doc_id"], chunks[i]["page"]) for i in hit}
+        near = [i for i, c in enumerate(chunks) if c["kind"] != "table" and (c["doc_id"], c["page"]) in pages][:1]
+        keep = sorted(set(hit + near))
+    else:
+        keep = list(range(min(2, len(blocks))))
+    out = [blocks[i].split("\nOther rows of the same table")[0] for i in keep]
+    full = _source_block(chunks, question)
+    if "\n\nARITHMETIC HELP" in full:
+        out.append("ARITHMETIC HELP" + full.split("\n\nARITHMETIC HELP", 1)[1])
+    return "\n\n".join(out)
+
+
 def _public(c, n):
     return {"n": n, "chunk_id": c["id"], "doc_id": c["doc_id"], "doc": c["name"], "doc_kind": c["doc_kind"],
             "page": c["page"], "loc": c["loc"], "heading": c["heading"], "kind": c["kind"],
@@ -106,6 +125,7 @@ def needs_rewrite(question, prior, style):
 def answer_request(question, prior, chunks, style, template=None, query="", said=None):
     system = (template or SYSTEM).format(app=config.APP_NAME, style=STYLES.get(style, STYLES["english"]), mark=FOLLOWUP_MARK)
     block = _source_block(chunks, question + " " + (query or ""))
+    sent = _lean(chunks, question + " " + (query or "")) if os.getenv("LEAN") == "1" and template is LOCAL_SYSTEM else block
     # Judge coverage on the English search query when there is one (the question may be Tanglish or a follow-up).
     missing = _missing(query or question, chunks, said)
     note = ""
@@ -113,7 +133,7 @@ def answer_request(question, prior, chunks, style, template=None, query="", said
         note = ('\n\nNOTE: the SOURCES never mention these words from the question: %s. If the question depends on them, '
                 'the documents do not cover it: reply exactly "The documents do not cover this."'
                 % ", ".join('"%s"' % w for w in missing[:6]))
-    return system, prior + [{"role": "user", "content": "SOURCES:\n\n%s%s\n\nQUESTION: %s" % (block, note, question)}], block
+    return system, prior + [{"role": "user", "content": "SOURCES:\n\n%s%s\n\nQUESTION: %s" % (sent, note, question)}], block
 
 
 def _missing(text, chunks, said=None):

@@ -18,7 +18,6 @@ jobs:
         include:
           - {label: pc-qwen2.5-1.5b, repo: Qwen/Qwen2.5-1.5B-Instruct-GGUF, suffix: "", mode: local, fold: "0"}
           - {label: pc-qwen3.5-0.8b, repo: unsloth/Qwen3.5-0.8B-GGUF, suffix: "", mode: local, fold: "0"}
-          - {label: pc-lfm2.5-1.2b, repo: LiquidAI/LFM2.5-1.2B-Instruct-GGUF, suffix: "", mode: local, fold: "0"}
           - {label: pc-granite4-h-1b, repo: ibm-granite/granite-4.0-h-1b-GGUF, suffix: "", mode: local, fold: "0"}
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +44,7 @@ jobs:
           curl -L --fail -o model.gguf "https://huggingface.co/${{ matrix.repo }}/resolve/main/$FILE"
           ls -la model.gguf; nproc; free -m | head -2; grep -m1 "model name" /proc/cpuinfo
       - name: Evaluate
-        env: {LIBRARY_DIR: "${{ github.workspace }}/evallib", DATA_DIR: "${{ github.workspace }}/evalkb", EVAL_MODE: "${{ matrix.mode }}", EVAL_FOLD_SYSTEM: "${{ matrix.fold }}"}
+        env: {LIBRARY_DIR: "${{ github.workspace }}/evallib", DATA_DIR: "${{ github.workspace }}/evalkb", EVAL_MODE: "${{ matrix.mode }}", EVAL_FOLD_SYSTEM: "${{ matrix.fold }}", LEAN: "1"}
         run: |
           python eval/make_corpus.py evallib
           if [ -n "$LLAMA" ]; then
