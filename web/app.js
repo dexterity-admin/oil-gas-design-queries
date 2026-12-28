@@ -211,6 +211,16 @@ const fields = (row) => row.split(/; (?=[^;:]+: )/).map((c) => { const k = c.ind
 function rowHtml(e, i, skip) { // skip: the column already shown as the answer
   return `<button class="ev" data-i="${i}" data-n="${e.n}" title="Open the page this row is on"><span class="n">${e.n}</span>${fields(e.row).filter(([h]) => !skip || h !== skip).map(([h, v]) => `<span class="f"><small>${esc(h)}</small>${esc(v)}</span>`).join('')}<span class="go">See the page</span></button>`;
 }
+// Sources take one line: the page the answer rests on, the rest behind "+3 more".
+const openRefs = new WeakSet();
+function refsHtml(bot, i, text, doubt) {
+  const used = new Set([...(bot.evidence || []).map((e) => +e.n), ...[...text.matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)].flatMap((m) => m[1].split(',').map(Number))]);
+  let lead = doubt ? [] : bot.sources.filter((s) => used.has(+s.n)).slice(0, 1);
+  if (!lead.length) lead = bot.sources.slice(0, 1);
+  const rest = bot.sources.filter((s) => !lead.includes(s)), all = openRefs.has(bot);
+  const slip = (s) => `<button class="slip${s === activeSrc ? ' on' : ''}" data-i="${i}" data-n="${s.n}" title="${esc(s.doc)}, ${esc(s.loc)}"><span class="n">${s.n}</span><b>${esc(s.doc.replace(/\.[a-z]+$/i, ''))}</b><span>${esc(all ? s.loc : s.loc.replace(/^Page /, 'p. ').replace(/ \(table\)$|, rows .*$/, ''))}</span></button>`;
+  return `<div class="refs${all ? ' all' : ''}" role="group" aria-label="${doubt ? 'Closest pages' : 'Sources'}">${doubt ? '<small>Closest</small>' : ''}${(all ? bot.sources : lead).map(slip).join('')}${rest.length ? `<button class="more" data-refs="${i}" aria-expanded="${all}">${all ? 'Show less' : `+${rest.length} more`}</button>` : ''}</div>`;
+}
 // An answer read straight from one table cell: the value itself leads the panel.
 function answerHtml(bot, text) {
   const m = bot.direct && /^(.+?): \*\*(.+?)\*\* \[(\d+)\]/.exec(text);
@@ -261,13 +271,12 @@ function turnHtml(idx, qn) {
     else if (bot.otherRow?.length) a += `<div class="chk"><b>Check the row.</b> ${bot.otherRow.map(esc).join(', ')} ${many(bot.otherRow) ? 'come' : 'comes'} from a row of the table that does not match your question. Do not use ${these(bot.otherRow)} without checking the page.</div>`;
     else if (!doubt) {
       const n = (shown.replace(/\[\d+\]/g, '').match(/\d+(?:\.\d+)?/g) || []).length;
-      if (n) a += `<div class="okline${enter(bot.at, 'in', 120)}" title="Every number in this answer appears in the cited sources. It does not prove the right row was used: check the highlighted page."><svg viewBox="0 0 20 20"><path pathLength="1" d="M4 10.5l4 4 8-9"/></svg>${n > 1 ? `${n} numbers` : 'Number'} checked against the sources. Confirm on the page.</div>`;
+      if (n) a += `<div class="okline${enter(bot.at, 'in', 120)}" title="Every number in this answer appears in the cited sources. It does not prove the right row was used: check the highlighted page."><svg viewBox="0 0 20 20"><path pathLength="1" d="M4 10.5l4 4 8-9"/></svg>${n > 1 ? `${n} numbers` : 'Number'} checked. Confirm on the page.</div>`;
     }
   }
   if (bot.error) a += `<div class="err">${esc(bot.error)}</div>`;
   if (bot.evidence?.length && !bot.none && (live || !bot.direct)) a += bot.evidence.map((e) => rowHtml(e, i)).join('');
-  if (bot.sources?.length) a += `<div class="refs"><h3>${doubt ? 'Closest pages' : 'Sources'}</h3>` + bot.sources.map((s) =>
-    `<button class="slip${s === activeSrc ? ' on' : ''}" data-i="${i}" data-n="${s.n}" title="${esc(s.doc)}"><span class="n">${s.n}</span><b>${esc(s.doc.replace(/\.[a-z]+$/i, ''))}</b><span>${esc(s.loc)}</span></button>`).join('') + '</div>';
+  if (bot.sources?.length) a += refsHtml(bot, i, text, doubt);
   if (text && !live && bot.english) a += `<details class="meta"><summary>English original</summary><div class="card">${md(bot.english)}</div></details>`;
   if (text && !live && bot.took) a += `<details class="meta"><summary>${bot.none ? 'No answer' : 'Answered'} in ${bot.took} s${bot.by ? ', ' + esc(bot.by === 'this PC' ? 'on this PC' : bot.by) : ''}${bot.trace?.length ? '. How it was worked out' : ''}</summary><ol class="trace">${(bot.trace || []).map((l) => `<li>${esc(l.t)}</li>`).join('')}</ol></details>`;
   if (text && last && !busy && bot.by === 'this PC' && serverLLM) a += '<button class="ghost again" data-again="1">Get a deeper answer from the office model</button>';
@@ -293,7 +302,10 @@ $('thread').addEventListener('animationend', async (e) => {
 });
 $('thread').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.n) {
+  if (b.dataset.refs) {
+    const bot = messages[b.dataset.refs]; openRefs.has(bot) ? openRefs.delete(bot) : openRefs.add(bot);
+    render(false); document.querySelector(`[data-refs="${b.dataset.refs}"]`)?.focus({ preventScroll: true });
+  } else if (b.dataset.n) {
     const idx = b.dataset.i ?? b.closest('.card')?.dataset.i;
     const s = messages[idx]?.sources?.find((x) => x.n == b.dataset.n);
     if (s) openSource(s);

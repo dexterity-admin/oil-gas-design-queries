@@ -100,15 +100,18 @@ th{font:700 13px/1.3 var(--display);letter-spacing:.02em;color:var(--mute);backg
 .cite{display:inline-grid;place-items:center;width:20px;height:20px;border:1.5px solid var(--amber);border-radius:50%;color:var(--amber);
   font:600 10.5px/1 var(--mono);margin:0 2px;vertical-align:1px;transition:transform .15s var(--ease),background-color .15s,color .15s}
 .cite:hover,.cite.on{background:var(--amber);color:var(--amber-ink);transform:scale(1.15)}
-/* sources: compact slips that wrap, so none is hidden behind a scroll bar */
-.refs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px;margin-top:18px}
-.refs h3{grid-column:1/-1}
-.slip{display:grid;grid-template-columns:auto 1fr;gap:0 10px;align-items:center;text-align:left;min-width:0;border:1px solid var(--line);background:var(--panel);padding:7px 10px 7px 8px;border-radius:6px}
-.slip:hover,.slip.on{border-color:var(--amber)}.slip.on{background:var(--amber-soft)}
+/* sources: one line of small tags under the answer; "+3 more" opens the rest as a plain list */
+.refs{display:flex;align-items:center;gap:6px;margin-top:12px}
+.refs small{color:var(--mute);font-size:12.5px}
+.slip{display:inline-flex;align-items:center;gap:7px;max-width:100%;min-width:0;border:1px solid var(--line);background:var(--panel);padding:3px 11px 3px 4px;border-radius:99px;font-size:12.5px;line-height:1.5;text-align:left}
+.slip:hover,.slip.on{border-color:var(--hot)}
+.more{flex:none;border:0;background:none;padding:4px 8px;border-radius:99px;font-size:12.5px;color:var(--mute)}.more:hover{color:var(--ink);background:var(--raise)}
+.refs.all{flex-direction:column;align-items:stretch;gap:2px}.refs.all .slip{border-color:transparent;background:none;border-radius:7px;padding:4px 8px 4px 4px}
+.refs.all .slip:hover,.refs.all .slip.on{background:var(--raise)}.refs.all .slip span:last-child{margin-left:auto}.refs.all .more{align-self:flex-start}
 .slip .n,.ev .n{width:24px;height:24px;border:1.5px solid var(--amber);border-radius:50%;display:grid;place-items:center;font:600 12px/1 var(--mono);color:var(--amber)}
-.slip .n{grid-row:span 2}.slip.on .n{background:var(--amber);color:var(--amber-ink)}
-.slip b{font:600 13px/1.35 var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.slip span:last-child{font-size:12px;line-height:1.35;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slip.on .n{background:var(--amber);color:var(--amber-ink)}
+.slip b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.slip span:last-child{color:var(--mute);white-space:nowrap;flex:none}
 .meta{font-size:13px;color:var(--mute);margin-top:14px}
 .err{color:var(--bad);font-size:13px;margin-top:8px}
 .next{display:flex;flex-direction:column;gap:6px;margin-top:18px;align-items:flex-start}
@@ -329,9 +332,7 @@ header{background:linear-gradient(var(--raise),var(--panel));box-shadow:0 1px 0 
 .card.hold h3 b{padding:3px 8px 2px;border-radius:4px;background:var(--hot);color:var(--hot-ink);font:700 13px/1.2 var(--display);letter-spacing:.06em;text-transform:uppercase}
 .card.hold .cta{grid-column:2;grid-row:1/span 2}
 .okline{font-weight:600}
-.slip{background:linear-gradient(var(--raise),var(--panel));padding:9px 12px 9px 9px;border-radius:8px;transition:transform .2s var(--ease),border-color .15s}
-.slip:hover{transform:translateY(-2px);border-color:var(--hot)}.slip.on{border-color:var(--hot);background:linear-gradient(var(--raise),var(--panel));box-shadow:0 0 0 1px var(--hot)}
-.slip .n,.ev .n{width:26px;height:26px}
+.ev .n{width:26px;height:26px}.slip .n{width:20px;height:20px;font-size:11px;flex:none}
 .next button{background:linear-gradient(var(--raise),var(--panel));box-shadow:var(--drop)}
 
 /* the source: a sheet of paper on the table, under the same light */
