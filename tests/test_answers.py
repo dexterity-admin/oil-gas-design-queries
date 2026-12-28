@@ -299,3 +299,25 @@ def test_one_of_several_listed_standards_is_not_the_answer(q, answer, ok):
                                        ("The torque is 190 Nm on 150# and 215 Nm on 300# [1].", True)])
 def test_one_of_several_rows_is_not_the_answer(answer, ok):
     assert shown(answer, "What torque should I use for M20 bolts?", [BOLT]) is ok
+
+
+def test_a_followup_with_a_plain_size_drops_the_bound_of_the_question_before():
+    """Seen while the landing page pictures were made: a 10 m tank was read as "above 10 m" and answered 24 hours."""
+    full = g.followup("and for a 10 m tank?", "What is the hydrotest hold time for a tank above 15 m diameter?")[0]
+    assert full == "What is the hydrotest hold time for a tank 10 m diameter?"
+    assert g.direct_value(full, [TANK])[0] == "24"
+    kept = g.followup("what about above 20 m?", "What is the hold time for a tank above 15 m diameter?")[0]
+    assert kept == "What is the hold time for a tank above 20 m diameter?"
+
+
+@pytest.mark.parametrize("q,answer,ok", [
+    ("What is the hold time for a tank above 10 m diameter?", "The hold time is 24 hours [1].", False),
+    ("What is the hold time for a tank above 10 m diameter?", "It is 24 hours up to 15 m and 48 hours above 15 m [1].", True),
+    ("What is the hold time for a tank below 20 m diameter?", "The hold time is 48 hours [1].", False),
+    ("What is the hold time for a tank above 15 m diameter?", "The hold time is 48 hours [1].", True),
+    ("What is the hold time for a tank below 15 m diameter?", "The hold time is 24 hours [1].", True),
+])
+def test_an_open_ended_question_needs_every_row_it_reaches(q, answer, ok):
+    assert shown(answer, q, [TANK]) is ok
+    if not ok or "up to" in answer:  # more than one row: code never picks one of them
+        assert g.direct_value(q, [TANK]) is None

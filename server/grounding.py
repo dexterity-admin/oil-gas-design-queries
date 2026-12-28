@@ -231,6 +231,23 @@ def _pick(body, results):
     return [body[i] for i in hits], [body[i] for i in hits] if len(hits) > 1 else []
 
 
+def _spanned(question, head, body, keys):
+    """The rows an open-ended question reaches: "above 10 m" takes in "Up to 15" as well as "Above 15".
+    Empty when it reaches one row only, or names no such bound."""
+    qtokens, qnums = _tokens(question), _query_numbers(question)
+    bounds = []
+    for m in re.finditer(r"\b(?:(%s)|(%s))\s*(%s)(?!\s*(?:to|-|\u2013)\s*\d)" % (_GT, _LT, NUM), question.lower()):
+        bounds.append((_num(m.group(3)), 1 if m.group(1) else -1))
+    reached = set()
+    for v, way in bounds:
+        limits = {v} | {_num(x) for r in body for i in keys for x in re.findall(NUM, _frac(r[i])) if (_num(x) - v) * way > 0}
+        for limit in limits:
+            tried = [(limit + way * 1e-6 if abs(n - v) < 1e-5 else n, us) for n, us in qnums]
+            hits, maybe = _pick(body, [[_cell_match(r[i], head[i], qtokens, tried) for i in keys] for r in body])
+            reached |= {i for i, r in enumerate(body) if any(r is x for x in hits + maybe)}
+    return [body[i] for i in sorted(reached)] if len(reached) > 1 else []
+
+
 def table_text(md, question, max_other=12):
     """A table as labelled rows, with the row (and value) that fits the question put first.
     Returns (text, numeric values of the matched row)."""
@@ -247,6 +264,9 @@ def table_text(md, question, max_other=12):
     results = [[_cell_match(r[i], head[i], qtokens, qnums) for i in keys] for r in body]
     scored = [None if None in res else sum(res) for res in results]
     hits, maybe = _pick(body, results)
+    spanned = _spanned(question, head, body, keys) if hits else []
+    if spanned:
+        hits, maybe = [], spanned
     # A column the question gives a value for, which no row covers, means the table does not answer it.
     asked = {head[i] for i in keys for r in body if _cell_match(r[i], head[i], qtokens, qnums) != 0}
     out_of_range = [h for h in asked if not any(_cell_match(r[keys_i], h, qtokens, qnums)
@@ -291,7 +311,7 @@ def table_text(md, question, max_other=12):
         if out_of_range:
             out.append("NOTE: no row of this table covers the %s asked about. This table does not answer the question."
                        % " / ".join(out_of_range))
-        several = maybe if not out_of_range and len(maybe) < len(body) else []
+        several = maybe if not out_of_range and (spanned or len(maybe) < len(body)) else []
         if several:
             out.append(SEVERAL)
             out += ["- " + line(r) for r in several[:40]]
@@ -777,7 +797,7 @@ def direct_value(question, chunks):
                 if None not in res and max(res, default=0) >= 2]
         stated = [f for f in fits if f[2]]  # "20 and over - welded", and the question says welded
         hits = stated or ([] if any(None not in res and 1 in res for res in results) else fits)
-        if len(hits) != 1:
+        if len(hits) != 1 or _spanned(fq, head, body, keys):
             continue
         r, by, _ = hits[0]
         # The standard printed in a header is not something the question has to say: the answer shows the whole header.
@@ -835,7 +855,10 @@ def followup(question, before):
             for s in spots:
                 old = s.group(0).strip()
                 if o.count(old) == 1:
-                    grown.append(o.replace(old, it))
+                    # "above 15 m", then "and for a 10 m tank?": the new size is that size, not everything above it.
+                    bound = re.search(r"\b(?:%s|%s)\s+%s" % (_GT, _LT, re.escape(old)), o, re.I)
+                    same = bound and re.search(r"\b(?:%s|%s)\s*%s" % (_GT, _LT, re.escape(it)), rest, re.I)
+                    grown.append(o.replace(bound.group(0) if bound and not same else old, it))
         options = grown
     options = list(dict.fromkeys(options))
     return (options[0], []) if len(options) == 1 else (None, options[:3])
