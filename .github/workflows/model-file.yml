@@ -1,0 +1,45 @@
+name: Model file
+# Builds the small language model DexMentor Ask downloads, asks it the test questions, and only if it passes uploads it as a
+# pre-release of its own (never "latest", so the apps' updater does not see it). Run by hand, or by a change to this file.
+on:
+  workflow_dispatch:
+  push: {branches: ["feat/**"], paths: [".github/workflows/model-file.yml"]}
+permissions: {contents: write}
+env:
+  TAG: model-qwen2.5-1.5b-q3km-e4
+  FILE: Qwen2.5-1.5B-Instruct-Q3_K_M-e4.gguf
+  SRC: https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/9eadc66189c7641e1ddd226b8267a9119b2ce2d4
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q -r requirements.txt
+      - name: Build the file
+        run: |
+          mkdir rt && gh release download b12606 -R ggml-org/llama.cpp -p '*bin-ubuntu-x64.*' -D rt
+          cd rt && for f in *.zip; do [ -f "$f" ] && unzip -q "$f"; done; for f in *.tar.gz; do [ -f "$f" ] && tar xzf "$f"; done; cd ..
+          curl -sSL --fail --retry 3 -o f16.gguf "$SRC/Qwen2.5-1.5B-Instruct-f16.gguf"
+          curl -sSL --fail --retry 3 -o im.dat "$SRC/Qwen2.5-1.5B-Instruct.imatrix"
+          curl -sSL --fail --retry 3 -o LICENSE-Qwen2.5.txt https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct/resolve/main/LICENSE
+          grep -q "Apache License" LICENSE-Qwen2.5.txt
+          D=$(dirname "$(realpath "$(find rt -name llama-quantize -type f | head -1)")"); echo "D=$D" >> "$GITHUB_ENV"; chmod +x "$D"/llama-*
+          LD_LIBRARY_PATH=$D "$D/llama-quantize" --imatrix im.dat --token-embedding-type q4_K f16.gguf "$FILE" Q3_K_M 4 | tail -3
+      - name: Ask the test questions
+        env: {LIBRARY_DIR: "${{ github.workspace }}/evallib", DATA_DIR: "${{ github.workspace }}/evalkb", EVAL_MODE: local, EVAL_GATE: "1"}
+        run: |
+          python eval/make_corpus.py evallib --traps
+          LD_LIBRARY_PATH=$D "$D/llama-server" -m "$FILE" -c 3072 --port 8719 -t 2 -b 256 -ub 256 --no-repack -np 1 -cram 0 -fa on -ctk q8_0 -ctv q8_0 > llama.log 2>&1 &
+          for i in $(seq 120); do curl -sf http://127.0.0.1:8719/health > /dev/null && break; sleep 1; done
+          python eval/run_eval.py http://127.0.0.1:8719 small-model
+          echo "PEAK|$(awk '/VmHWM/{print int($2/1024)}' /proc/$(pgrep -f 'llama-server -m' | head -1)/status) MB"
+      - name: Upload it
+        run: |
+          SHA=$(sha256sum "$FILE" | cut -d' ' -f1); echo "MODEL|$SHA|$(stat -c %s "$FILE")"
+          printf '%s\n' "The language model DexMentor Ask downloads by itself. **Not an app version: nothing to install here.**" "" \
+            "Qwen2.5 1.5B Instruct by the Qwen team, Apache License 2.0 (attached). Changed: quantized to Q3_K_M with the word table at 4 bits, using llama.cpp b12606 and bartowski's importance matrix." "" "SHA-256: $SHA" > notes.md
+          gh release create "$TAG" "$FILE" LICENSE-Qwen2.5.txt --target master --prerelease --latest=false --title "Model file: Qwen2.5 1.5B (small)" --notes-file notes.md
