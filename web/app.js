@@ -316,7 +316,7 @@ $('thread').addEventListener('click', (e) => {
 // ---------- asking ----------
 const post = async (url, body) => {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Server error ' + r.status);
+  if (!r.ok) { const e = (await r.json().catch(() => ({}))).error; throw new Error(e?.message || e || 'Server error ' + r.status); }
   return r;
 };
 async function readLines(res, onLine) {
@@ -334,11 +334,23 @@ function showSources(bot, sources, query) {
   const n = bot.evidence?.[0]?.n, s = sources.find((x) => x.n === n) || sources[0]; // the page with the matching row, not just the first
   if (s && innerWidth > 1100) openSource(s, true); else render();
 }
+// An older Library sends every source in full. Too much for this PC's model: the end of the sources goes, never the question.
+const tokens = (t) => (t.match(/[^\sA-Za-z]/g) || []).length + 1.4 * (t.match(/[A-Za-z]+/g) || []).length;
+function shorten(req, room = 2250) {
+  let msgs = req.messages; const size = () => tokens(req.system) + msgs.reduce((n, m) => n + tokens(m.content), 0);
+  while (msgs.length > 1 && size() > room) msgs = msgs.slice(1);
+  const last = msgs.at(-1), at = last.content.lastIndexOf('\n\nQUESTION: ');
+  if (at < 0) return msgs;
+  const ask = last.content.slice(at); let src = last.content.slice(0, at).split('\n');
+  while (src.length > 3 && size() > room) { src = src.slice(0, -Math.ceil(src.length / 20)); msgs = [...msgs.slice(0, -1), { role: 'user', content: src.join('\n') + ask }]; }
+  if (size() > room + 200) throw new Error('This question is too long for the model on this PC. Please ask it in fewer words.');
+  return msgs;
+}
 // The model on this PC, reached through the desktop launcher.
 async function localLLM(req, onText, onNote) {
   let finished = '';
   const res = await post('llm/v1/chat/completions', { stream: true, temperature: 0, max_tokens: req.max_tokens,
-    messages: [{ role: 'system', content: req.system + (local?.system_suffix || '') }, ...req.messages] });
+    messages: [{ role: 'system', content: req.system + (local?.system_suffix || '') }, ...shorten(req)] });
   await readLines(res, (line) => {
     if (!line.startsWith('data:')) return;
     if (line.includes('[DONE]')) { finished = finished || 'stop'; return; }
@@ -718,7 +730,7 @@ async function paintUpdate() {
   else if (upd.state === 'ready' && updLater !== upd.version) {
     html = `<b>${esc(name)} ${esc(upd.version)} is ready to install.</b>` +
       (isDesk() ? 'The Library restarts for about a minute; engineers reconnect by themselves. Documents and the index are kept.'
-        : 'The app closes for a few seconds, installs it and opens again. Your saved chats, the model and settings are kept.') +
+        : 'The app closes for a few seconds, installs it and opens again. Your saved chats and settings are kept. If the new version has a newer model, it is downloaded by itself.') +
       '<div class="row"><button class="cta" id="updGo">Restart and update</button><button class="ghost" id="updLater">Later</button></div>';
   } else if (upd.updated && !sessionStorage.getItem('updSeen')) {
     html = `<b>Updated to ${esc(upd.updated)}.</b>`; sessionStorage.setItem('updSeen', '1'); setTimeout(() => { $('updBar').hidden = true; }, 8000);

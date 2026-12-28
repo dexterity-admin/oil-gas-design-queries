@@ -122,6 +122,7 @@ fn main() {
             if n > 0 {
                 model::log(&format!("imported {n} saved chats from the old app window's browser storage"));
             }
+            model::renew();
             let listener = web::bind()?;
             let _ = URL.set(format!("http://127.0.0.1:{}/", listener.local_addr()?.port()));
             tauri::async_runtime::spawn(web::serve(listener));

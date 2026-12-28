@@ -9,6 +9,7 @@
 The guiding rule for the table matcher: when it is not sure, it says nothing. A missing hint costs
 a little accuracy; a wrong "this is the row" hint puts a wrong number in front of an engineer.
 """
+import functools
 import re
 
 NUM = r"\d+(?:\.\d+)?"
@@ -71,6 +72,36 @@ def _upright(rows):
     if len(set(labels)) != len(labels) or any(not l or re.fullmatch(r"[\d.,\s]+", l) for l in labels):
         return rows
     return [labels, ["---"] * len(labels)] + [[head[j]] + [r[j] for r in body] for j in range(1, len(head))]
+
+
+def fill_down(body):
+    """Blank cells at the start of a row belong to the item above: the way a merged size reads in a spreadsheet."""
+    out = []
+    for r in body:
+        n = next((i for i, c in enumerate(r) if str(c or "").strip()), len(r))
+        out.append(list(out[-1][:n]) + list(r[n:]) if out and 0 < n < len(r) else r)
+    return out
+
+
+def tokens(text):
+    """About how many tokens the PC model needs: every digit and sign is one, a word is one or two."""
+    return len(re.findall(r"[^\sA-Za-z]", text)) + int(1.4 * len(re.findall(r"[A-Za-z]+", text)))
+
+
+def shorten(text, limit):
+    """Sources cut to what the PC model can hold: rows that did not match go first, then the longest passage's end.
+    The checks still use the full sources."""
+    blocks = re.split(r"\n\n(?=\[\d+\] |ARITHMETIC HELP)", text)
+    while tokens("\n\n".join(blocks)) > limit:
+        i = max(range(len(blocks)), key=lambda i: tokens(blocks[i]))
+        lines = blocks[i].split("\n")
+        if len(lines) > 2:
+            blocks[i] = "\n".join(lines[:-max(1, len(lines) // 10)])
+        elif len(blocks[i]) > 200:
+            blocks[i] = blocks[i][:len(blocks[i]) * 9 // 10]
+        else:
+            break
+    return "\n\n".join(blocks)
 
 
 def _num(text):
@@ -242,19 +273,22 @@ def _spanned(question, head, body, keys):
     for v, way in bounds:
         limits = {v} | {_num(x) for r in body for i in keys for x in re.findall(NUM, _frac(r[i])) if (_num(x) - v) * way > 0}
         for limit in limits:
+            if len(reached) == len(body):
+                break
             tried = [(limit + way * 1e-6 if abs(n - v) < 1e-5 else n, us) for n, us in qnums]
             hits, maybe = _pick(body, [[_cell_match(r[i], head[i], qtokens, tried) for i in keys] for r in body])
             reached |= {i for i, r in enumerate(body) if any(r is x for x in hits + maybe)}
     return [body[i] for i in sorted(reached)] if len(reached) > 1 else []
 
 
+@functools.lru_cache(maxsize=256)  # asked for up to three times per question
 def table_text(md, question, max_other=12):
     """A table as labelled rows, with the row (and value) that fits the question put first.
     Returns (text, numeric values of the matched row)."""
     rows = _upright(_rows(md))
     if len(rows) < 3 or not all(rows[0]) or len(set(rows[0])) != len(rows[0]):
         return md, []
-    head, body = rows[0], rows[2:]
+    head, body = rows[0], fill_down(rows[2:])
     question = _frac(question)
     qtokens, qnums = _tokens(question), _query_numbers(question)
     # A column headed NPS, NB or DN is a size designation: a row is selected by it even when it holds bare numbers.
@@ -311,7 +345,7 @@ def table_text(md, question, max_other=12):
         if out_of_range:
             out.append("NOTE: no row of this table covers the %s asked about. This table does not answer the question."
                        % " / ".join(out_of_range))
-        several = maybe if not out_of_range and (spanned or len(maybe) < len(body)) else []
+        several = [] if out_of_range else maybe
         if several:
             out.append(SEVERAL)
             out += ["- " + line(r) for r in several[:40]]
@@ -671,6 +705,87 @@ def some_of_several(answer, source_text, question):
     return bad
 
 
+def wrong_cell(answer, source_text, question):
+    """Numbers taken from the right row but from a column the question does not mention, while the column it does
+    mention is left out: the settlement points (16) given as the hold time (48)."""
+    asked, bad = _content(question) | _codes(question), []
+    said = {abs(v): raw for v, _, raw in _numbers(_frac(_answer_body(answer)))}
+    mine = {abs(v) for v, _, _ in _numbers(_frac(question))}
+    rows, elsewhere = [], set(mine)
+    for b in _source_blocks(source_text):
+        if "Row that matches the question:\n- " not in b:
+            elsewhere |= {abs(v) for v, _, _ in _numbers(_frac(b.split("\n", 1)[-1]))}
+            continue
+        row = _cells(b.split("Row that matches the question:\n", 1)[1].split("\n", 1)[0])
+        chosen_by = lambda h, c: _cell_match(c, h, _tokens(_frac(question)), _query_numbers(_frac(question)))
+        rows.append([(_content(h) | _codes(h), {abs(v) for v, _, _ in _numbers(_frac(c))}) for h, c in row if not chosen_by(h, c)])
+    if "ARITHMETIC HELP" in source_text:
+        elsewhere |= {abs(v) for v, _, _ in _numbers(source_text.split("ARITHMETIC HELP", 1)[1])}
+    for row in rows:
+        fits = [(_fit(asked, words), nums) for words, nums in row]
+        top = max((f for f, _ in fits), default=0)
+        best = [nums for f, nums in fits if f == top > 0 and nums - mine]
+        if len(best) != 1 or best[0] & set(said):
+            continue  # no single column is asked for, or its value is in the answer
+        bad += [said[v] for f, nums in fits if f <= 0 for v in nums if v in said and v not in elsewhere and said[v] not in bad]
+    return bad
+
+
+_LIMITS = {_word(w) for w in "above below over under up to than less more greater from between and or not no".split()}
+
+
+def wrong_words(answer, source_text, question):
+    """Words that stand only in rows ruled out for this question (the lubricant of another bolt), and a yes or no
+    ("not required") that is the opposite of the matching row's."""
+    words = lambda t: {_word(w) for w in re.findall(r"[a-z]{4,}", _canon(t))} - _LIMITS
+    body = re.sub(r"n['\u2019]t\b", " not", _answer_body(answer).lower())
+    matched, other, free, bad = [], [], words(question), []
+    for b in _source_blocks(source_text):
+        head, _, rest = b.partition("\n")
+        free |= words(head)
+        chosen, _, ruled = rest.partition("\nOther rows of the same table")
+        if not re.match(r"Row that matches|Rows that fit", chosen):
+            free |= words(rest)
+            continue
+        matched += _cells(chosen)
+        if chosen.startswith(SEVERAL):  # the coating of one schedule, when the question does not say which schedule
+            rows = [dict(_cells(ln)) for ln in chosen.splitlines() if ln.startswith("- ")]
+            for h in {h for r in rows for h in r}:
+                cells = [words(r.get(h, "")) - words(question) for r in rows]
+                every, said = set().union(*cells), words(body)
+                if said & every - set.intersection(*cells) and any(c and not c & said for c in cells):
+                    bad += sorted(said & every)
+        other += _cells(ruled)
+    free |= {w for h, v in matched for w in words(h + " " + v)} | {w for h, _ in other for w in words(h)}
+    bad += sorted(({w for _, v in other for w in words(v)} - free) & words(body))
+    negated = lambda t, w: re.search(r"\b(?:not|no)\s+(?:\w+\s+)?%s" % re.escape(w), t.lower())
+    for h, v in matched:
+        for w in re.findall(r"[a-z]{6,}", v.lower()):
+            pair = [x for k, x in other if k == h and w in x.lower() and bool(negated(x, w)) != bool(negated(v, w))]
+            stem = w[:-1] if w.endswith("ed") else w
+            if pair and re.search(r"\b" + re.escape(stem), body) and bool(negated(body, stem)) != bool(negated(v, w)):
+                bad.append(w)
+    return list(dict.fromkeys(bad))
+
+
+_TENS = {w: 10 * i for i, w in enumerate("ten twenty thirty forty fifty sixty seventy eighty ninety".split(), 1)}
+_ONES = {w: i for i, w in enumerate("""one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen
+sixteen seventeen eighteen nineteen""".split(), 1)}
+
+
+def spelled(text):
+    """"twenty-four hours" -> "24 hours", so a number in words is checked like any other. Small counts ("two supports",
+    "one of") stay words unless a unit follows."""
+    def one(m):
+        v = _TENS[m.group(1).lower()] + (_ONES[m.group(2).lower()] if m.group(2) else 0) if m.group(1) else _ONES[m.group(3).lower()]
+        if m.group(4):
+            v *= 100
+        return str(v) if v >= 11 or _measure(m.group(5)) else m.group(0)
+    small = "|".join(list(_ONES)[:9])
+    return re.sub(r"\b(?:(%s)(?:[- ](%s))?|(%s))( hundred)?\b(?=\s*([a-zA-Z%%]*))" % ("|".join(list(_TENS)[1:]), small, "|".join(sorted(_ONES, key=len, reverse=True))),
+                  one, text, flags=re.I)
+
+
 def rules(source_text, question):
     """[(rule sentence, calculated value, base value, does its special condition stand in the question)]. "Reduce by 25
     percent where valves are present" applies only when the question speaks of a valve."""
@@ -775,6 +890,9 @@ def _strict_words(text):
     return {_word(w) for w in re.findall(r"[a-z][a-z-]{2,}|\b(?:od|id|dn|nb|wt|no)\b", text.lower()) if w not in _FILLER}
 
 
+_CONDITION = re.compile(r"\b(?:sch(?:edule)?|class|grade|rating|material|type|service|condition|method|group|series)\b", re.I)
+
+
 def direct_value(question, chunks):
     """(value, column, row text, chunk index) when one table cell answers the question and EVERY word and number of the
     question is accounted for by that cell's row, column and heading. Anything left over means None: the model
@@ -789,7 +907,7 @@ def direct_value(question, chunks):
         rows = _upright(_rows(c["text"]))
         if len(rows) < 3 or not all(rows[0]) or len(set(rows[0])) != len(rows[0]):
             continue
-        head, body = rows[0], rows[2:]
+        head, body = rows[0], fill_down(rows[2:])
         sized = lambda h: bool(set(re.findall(r"[a-z]+", h.lower())) & {"nps", "nb", "dn"})
         keys = [i for i in range(len(head)) if _is_key(i, [r[i] for r in body]) or sized(head[i])]
         results = [[_cell_match(r[i], head[i], qtokens, qnums) for i in keys] for r in body]
@@ -817,7 +935,15 @@ def direct_value(question, chunks):
         if any(v not in used for v, _ in qnums) or any(
                 x not in row_tokens for x in qtokens if re.search(r"\d", x) and re.search(r"[a-z#]", x)):
             continue
-        found.append((r[t], head[t], "; ".join("%s: %s" % (head[i], r[i]) for i in range(len(head)) if r[i] and (i == t or i in by)), n))
+        if body[-1] is r and not all(x[0] for x in rows[2:]):
+            continue  # a merged size at the end of this part: its other rows may stand in the next part
+        # What the question did not say is shown with the value: the flange rating, the schedule, the lubricant, "for FRP pipe" in the heading.
+        shown = [i for i in range(len(head)) if r[i] and (i == t or i in by or (not sized(head[i]) and (
+            i in keys or _CONDITION.search(head[i]) or (len(r[i]) <= 40 and not re.search(r"\d", r[i])))))]
+        row = "; ".join("%s: %s" % (head[i], r[i]) for i in shown)
+        if not re.fullmatch(r"(?i)(?:sheet|table)?\s*\d*", c["heading"].strip()) and _strict_words(c["heading"]) - asked_x - _strict_words(expand(" ".join(head[i] for i in shown))):
+            row += "; Table: " + re.sub(r"\s*[;:]\s*", ", ", c["heading"])[:90]
+        found.append((r[t], head[t], row, n))
     return found[0] if len({f[0] for f in found}) == 1 else None
 
 
@@ -837,7 +963,10 @@ def _shape(item):
 def followup(question, before):
     """"What about M24?" after a question on M20 -> the full question, without the model.
     Returns (question or None, [choices when it could mean more than one thing])."""
+    question = question.strip()
     lead = _ASIDE.match(question)
+    if not lead:
+        return None, []
     rest = question[lead.end():].strip(" ?.!,")
     if not lead.group(0).strip() or not rest:
         return None, []

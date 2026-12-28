@@ -409,6 +409,15 @@ fn unzip(url: &str, folder: &str, step: &str, sha256: &str) -> Result<(), String
     Ok(())
 }
 
+/// After an update that brings a newer model: this PC had the old one, so the new one is fetched without being asked for.
+pub fn renew() {
+    let old = MANIFEST["model"]["replaces"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    if !model_path().exists() && old.into_iter().any(|f| model_path().with_file_name(f).exists()) {
+        log("the model of the earlier version is here: downloading the new one");
+        std::thread::spawn(download);
+    }
+}
+
 static DOWNLOADING: Mutex<()> = Mutex::new(());
 
 pub fn download() {

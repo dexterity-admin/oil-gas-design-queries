@@ -321,3 +321,98 @@ def test_an_open_ended_question_needs_every_row_it_reaches(q, answer, ok):
     assert shown(answer, q, [TANK]) is ok
     if not ok or "up to" in answer:  # more than one row: code never picks one of them
         assert g.direct_value(q, [TANK]) is None
+
+
+@pytest.mark.parametrize("answer,ok", [("The hold time is 16 hours [1].", False), ("The hold time is 48 hours [1].", True),
+                                       ("The hold time is 48 hours, with 16 settlement points [1].", True)])
+def test_another_column_of_the_right_row_is_held_back(answer, ok):
+    assert shown(answer, "What is the hold time for a 20 m diameter tank?", [TANK]) is ok
+
+
+def test_one_value_is_not_enough_when_every_row_fits():
+    """Found with random tables: the rows were only marked as alternatives when some other row was ruled out."""
+    t = chunk(table(("Pipe size (inch)", "Hold time (h)"), ("20 and over - welded", "31"), ("20 and over - seamless", "47")), "Hold time")
+    q = "What is the hold time for 24 inch pipe?"
+    assert not shown("The hold time is 31 hours [1].", q, [t])
+    assert shown("It is 31 hours for welded and 47 hours for seamless pipe [1].", q, [t])
+
+
+# ---------- found in the review before release ----------
+MERGED = chunk(table(("NPS", "Schedule", "Wall thickness (mm)"), ("4", "40", "6.02"), ("", "80", "8.56"), ("6", "40", "7.11")), "Pipe wall")
+PWHT = chunk(table(("Thickness (mm)", "PWHT"), ("Up to 19", "Not required"), ("Above 19", "Required")), "PWHT")
+
+
+def test_a_merged_size_belongs_to_the_rows_below_it():
+    q = "What is the wall thickness of 4 inch pipe?"
+    assert g.direct_value(q, [MERGED]) is None
+    assert not shown("The wall thickness is 6.02 mm [1].", q, [MERGED])
+    assert shown("It is 6.02 mm for schedule 40 and 8.56 mm for schedule 80 [1].", q, [MERGED])
+
+
+def test_a_merged_size_at_the_end_of_a_part_is_left_to_the_model():
+    part = chunk(table(("NPS", "Schedule", "Wall thickness (mm)"), ("4", "40", "6.02"), ("", "80", "8.56"), ("6", "40", "7.11")), "Pipe wall")
+    assert g.direct_value("What is the wall thickness of 6 inch pipe?", [part]) is None
+
+
+def test_what_the_question_left_out_is_shown_with_the_value():
+    assert "300#" in g.direct_value("What is the torque for M24 bolts?", [BOLT])[2]
+    frp = chunk(table(("Pipe size (inch)", "Maximum span (m)"), ("2", "3.0"), ("4", "3.4")), "SPANS FOR FRP PIPE")
+    assert "FRP" in g.direct_value("What is the maximum span for 4 inch pipe?", [frp])[2]
+
+
+@pytest.mark.parametrize("answer,q,src,ok", [
+    ("PWHT is not required [1].", "Is PWHT required for 25 mm thickness?", PWHT, False),
+    ("PWHT isn't required [1].", "Is PWHT required for 25 mm thickness?", PWHT, False),
+    ("Yes, PWHT is required [1].", "Is PWHT required for 25 mm thickness?", PWHT, True),
+    ("PWHT is required [1].", "Is PWHT required for 12 mm thickness?", PWHT, False),
+    ("PWHT is not required [1].", "Is PWHT required for 12 mm thickness?", PWHT, True),
+    ("Hold for twenty-four hours [1].", "Hold time for a 20 m diameter tank?", TANK, False),
+    ("Hold for forty-eight hours [1].", "Hold time for a 20 m diameter tank?", TANK, True),
+    ("Use molybdenum lubricant [1].", "Which lubricant for M27 bolts?", BOLT, False),
+    ("Use nickel anti-seize [1].", "Which lubricant for M27 bolts?", BOLT, True)])
+def test_wrong_answers_in_words_are_held_back(answer, q, src, ok):
+    assert shown(answer, q, [src]) is ok
+
+
+def test_a_numbered_reference_list_does_not_stop_the_answer():
+    refs = chunk("Reference list\n\n[1] ASME B31.3 Process piping\n\n[2] API 650 Welded tanks", "References", "text")
+    assert "API 650" in chat._lean_block([refs], "Which code covers process piping?")[0]
+
+
+def test_long_tables_fit_the_pc_model():
+    big = table(("Tag", "Size (mm)", "Flow (m3/h)", "Weight (kg)"), *[("P-%d" % i, str(1000 + i), str(2000 + i), str(3000 + i)) for i in range(120)])
+    src = "[1] a - Page 1\n" + big + "\n\n[2] b - Page 2\nShort text."
+    out = g.shorten(src, 900)
+    assert g.tokens(out) <= 900 and "[2] b" in out and "Short text." in out
+
+
+def test_blank_cells_in_a_spreadsheet_are_filled_from_the_row_above(tmp_path):
+    import openpyxl
+    from server import ingest
+    wb = openpyxl.Workbook()
+    for r in [("NPS", "Schedule", "Wall"), (4, 40, 6.02), (None, 80, 8.56), (6, 40, 7.11)]:
+        wb.active.append(r)
+    wb.save(tmp_path / "a.xlsx")
+    assert "| 4 | 80 | 8.56 |" in ingest.parse_xlsx(tmp_path / "a.xlsx")[1][0]["text"]
+
+
+def test_one_word_is_not_enough_when_several_rows_fit():
+    t = chunk(table(("NPS", "Schedule", "Coating"), ("6", "SCH 40", "zinc"), ("8", "SCH 10", "rubber"), ("", "SCH 20", "bitumen")), "Coating")
+    q = "Which coating for NPS 8 pipe?"
+    assert not shown("Use rubber coating [1].", q, [t])
+    assert shown("Rubber for SCH 10 and bitumen for SCH 20 [1].", q, [t])
+
+
+def test_a_line_break_in_a_question_does_not_stop_it():
+    q, prior = chat._normalize([{"role": "user", "content": "span for 4 inch pipe?"}, {"role": "assistant", "content": "3.4 m [1]"},
+                                {"role": "user", "content": "and for\n6 inch\x00 pipe?"}])
+    assert q == "and for 6 inch pipe?" and chat.understand(q, prior)[0]
+
+
+def test_a_lone_mark_as_a_follow_up_does_not_stop_the_app():
+    assert g.followup("?", "span for 4 inch pipe?") == (None, [])
+
+
+def test_the_schedule_is_shown_even_when_it_is_a_bare_number():
+    t = chunk(table(("NPS", "Schedule", "Wall thickness (mm)"), ("4", "40", "6.02"), ("6", "40", "7.11")), "Pipe wall")
+    assert "Schedule: 40" in g.direct_value("What is the wall thickness of 4 inch pipe?", [t])[2]

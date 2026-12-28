@@ -61,7 +61,8 @@ def _clean(text):
     return _MARK_RE.split("\n" + text)[0].strip()
 
 
-def _source_block(chunks, question):
+def _source_parts(chunks, question):
+    """(one text per source, the sums for percent rules)"""
     parts, values = [], {}
     for i, c in enumerate(chunks, start=1):
         head = "[%d] %s - %s" % (i, c["name"], c["loc"])
@@ -75,7 +76,12 @@ def _source_block(chunks, question):
     # A percent rule only applies to the table printed with it (same document, same page).
     helps = [grounding.arithmetic_help([c["text"]], values.get((c["doc_id"], c["page"]), []))
              for c in chunks if c["kind"] != "table"]
-    return "\n\n".join(parts + [h for h in dict.fromkeys(helps) if h])
+    return parts, [h for h in dict.fromkeys(helps) if h]
+
+
+def _source_block(chunks, question):
+    parts, helps = _source_parts(chunks, question)
+    return "\n\n".join(parts + helps)
 
 
 def _public(c, n):
@@ -85,6 +91,9 @@ def _public(c, n):
 
 
 def _normalize(messages):
+    # A question is one line: a pasted line break or control character must not change how it is read.
+    messages = [dict(m, content=" ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(m.get("content") or "")).split()) if m.get("role") == "user"
+                     else str(m.get("content") or "")) for m in messages]
     history = [{"role": m["role"], "content": _clean(str(m["content"]))[:4000]}
                for m in messages if m.get("role") in ("user", "assistant") and m.get("content")][-13:]
     if not history or history[-1]["role"] != "user":
@@ -109,8 +118,8 @@ def _lean_block(chunks, question):
     """What the PC model reads. Reading is nearly all of its answer time, so it gets the matching row without the
     neighbouring rows, plus the text printed with that table; with no matching row, the two best passages.
     Returns (text, [{n, row}] = the rows shown to the engineer at once, what the best table has no row for). The checks still use the full sources."""
-    full, _, sums = _source_block(chunks, question).partition("\n\nARITHMETIC HELP")
-    blocks = re.split(r"\n\n(?=\[\d+\] )", full)
+    blocks, helps = _source_parts(chunks, question)
+    full, sums = "\n\n".join(blocks), "\n\n".join(helps)
     fits = {}
     for i, b in enumerate(blocks):
         cells = grounding._cells(b)
@@ -127,7 +136,7 @@ def _lean_block(chunks, question):
         keep = [i for i in range(len(blocks)) if fits.get(i, top) == top][:2] or [0]
     rows = [] if top < 2 else [{"n": i + 1, "row": blocks[i].split("Row that matches the question:\n- ")[1].split("\n")[0]} for i in hit]
     out = [blocks[i].split("\nOther rows of the same table")[0] for i in sorted(keep)]
-    sums = grounding.applicable_help("ARITHMETIC HELP" + sums, full + "\n\nARITHMETIC HELP" + sums, question) if sums else ""
+    sums = grounding.applicable_help(sums, full + "\n\n" + sums, question) if sums else ""
     if sums:
         out.append(sums)
     note = [re.search(r"NOTE: no row of this table covers the (.*?) asked about", blocks[i]) for i, f in fits.items() if f == top]
@@ -237,6 +246,11 @@ def prepare(messages, style="english", query=None, stage=None, local=True, answe
     # The PC model runs with a small working memory: older turns go first, the sources and the question stay whole.
     while local and len(msgs) > 1 and len(system) + sum(len(m["content"]) for m in msgs) > config.LOCAL_PROMPT_CHARS:
         msgs = msgs[2:] if msgs[0]["role"] == "user" and len(msgs) > 2 else msgs[1:]
+    if local and msgs:
+        src, cut, ask = msgs[-1]["content"].rpartition("\n\nQUESTION: ")
+        room = config.LOCAL_PROMPT_TOKENS - grounding.tokens(system + cut + ask) - sum(grounding.tokens(m["content"]) for m in msgs[:-1])
+        if grounding.tokens(src) > room:
+            msgs = msgs[:-1] + [{"role": "user", "content": grounding.shorten(src, room) + cut + ask}]
     return {"query": query, "sources": sources, "system": system, "messages": msgs, "max_tokens": 700,
             "message": "" if chunks else NOT_FOUND, "tanglish_step": two_step, "evidence": evidence,
             "grounding": block + "\n" + question}
@@ -260,7 +274,8 @@ async def reword_tanglish(english):
 def verify(answer, grounding_text, question=""):
     """Decides whether an answer may be shown. A value that is not in the sources, or that comes from the wrong row,
     column or rule, is never shown as an answer: the engineer is sent to the page instead."""
-    text = grounding.tidy(_clean(answer))
+    text = grounding.spelled(grounding.tidy(_clean(answer)))
+    grounding_text = grounding.spelled(grounding_text)
     question = (grounding_text.rstrip().rsplit("\n", 1)[-1] + " " + (question or "")).strip()
     if re.match(r"\W*the documents do not cover this", text, re.I):
         # A refusal stands, but nothing the model adds to it is worth showing.
@@ -269,7 +284,9 @@ def verify(answer, grounding_text, question=""):
     unverified = (grounding.unverified_numbers(text, grounding_text) + grounding.unknown_codes(text, grounding_text)
                   + grounding.changed_tolerance(text, grounding_text))
     row = grounding.other_row_numbers(text, grounding_text)
-    column = [n for n in grounding.wrong_column_numbers(text, grounding_text, question) if n not in row]
+    column = [n for n in dict.fromkeys(grounding.wrong_column_numbers(text, grounding_text, question)
+                                       + grounding.wrong_cell(text, grounding_text, question)
+                                       + grounding.wrong_words(text, grounding_text, question)) if n not in row]
     missed, wrongly = grounding.misused_rules(text, grounding_text, question)
     units = grounding.wrong_units(text, grounding_text)
     partly = [n for n in grounding.some_of_several(text, grounding_text, question) if n not in row + column]
