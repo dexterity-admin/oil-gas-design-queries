@@ -1,0 +1,36 @@
+name: Answer safety gate
+# The release rule: the model that ships must not show one wrong value as an answer on the test questions.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths: ["server/**", "eval/**", "desktop/models.json", "tests/**", ".github/workflows/answer-gate.yml"]
+permissions:
+  contents: read
+jobs:
+  gate:
+    name: No wrong answer shown
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q -r requirements.txt pytest
+      - run: python -m pytest -q tests
+      - name: Get the shipped model and the pinned runner build
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          TAG=$(python -c "import json,re; print(re.search(r'/download/(b\d+)/', json.load(open('desktop/models.json'))['runtime']['url']).group(1))")
+          mkdir rt && gh release download "$TAG" -R ggml-org/llama.cpp -p '*bin-ubuntu-x64.*' -D rt
+          cd rt && for f in *.zip; do [ -f "$f" ] && unzip -q "$f"; done; for f in *.tar.gz; do [ -f "$f" ] && tar xzf "$f"; done; cd ..
+          curl -sSL --fail --retry 3 -o model.gguf "$(python -c "import json; print(json.load(open('desktop/models.json'))['model']['url'])")"
+      - name: Ask the test questions
+        env: {LIBRARY_DIR: "${{ github.workspace }}/evallib", DATA_DIR: "${{ github.workspace }}/evalkb", EVAL_MODE: local, EVAL_GATE: "1"}
+        run: |
+          python eval/make_corpus.py evallib --traps
+          BIN=$(realpath "$(find rt -name llama-server -type f | head -1)"); chmod +x "$BIN"
+          CTX=$(python -c "import json; print(json.load(open('desktop/models.json'))['model']['context'])")
+          LD_LIBRARY_PATH=$(dirname "$BIN") "$BIN" -m model.gguf -c "$CTX" --port 8719 -t "$(nproc)" -b 256 -ub 256 --no-repack -np 1 -cram 0 -fa on -ctk q8_0 -ctv q8_0 > llama.log 2>&1 &
+          for i in $(seq 120); do curl -sf http://127.0.0.1:8719/health > /dev/null && break; sleep 1; done
+          python eval/run_eval.py http://127.0.0.1:8719 shipped-model

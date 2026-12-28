@@ -7,6 +7,7 @@ import openpyxl
 import pymupdf
 
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+TRAPS = "--traps" in sys.argv  # look-alike tables and columns, for the model evaluation only
 
 
 def pdf(name, pages):
@@ -65,3 +66,13 @@ for row in [["Bolt size", "Flange rating", "Torque (Nm)", "Lubricant"], ["M16", 
             ["M20", "300#", 215, "Molybdenum disulphide"], ["M24", "300#", 370, "Molybdenum disulphide"], ["M27", "600#", 540, "Nickel anti-seize"]]:
     ws.append(row)
 wb.save(out / "DDS-ME-020 Bolt Torque Chart.xlsx")
+
+if TRAPS:  # made-up values
+    pdf("DDS-PI-021 Pipe Tolerances.pdf", [
+        ("8.1 PIPE DIMENSIONS", ["8.1.1 Outside diameter of pipe by nominal size is given in the table below."],
+         [["NPS", "DN", "OD (mm)"], ["1", "25", "33.4"], ["2", "50", "60.3"], ["4", "100", "114.3"], ["6", "150", "168.3"], ["8", "200", "219.1"]]),
+        ("8.2 TOLERANCES FOR OUTSIDE DIAMETER", ["8.2.1 The outside diameter of delivered pipe shall be within the limits below."],
+         [["NPS", "Carbon steel", "Stainless steel"], ["Up to 1", "0.41 mm", "0.45 mm"], ["Over 1 to 4", "0.82 mm", "0.77 mm"], ["Over 4 to 8", "1.62 mm", "1.35 mm"]]),
+        ("8.3 TOLERANCES FOR WALL THICKNESS", ["8.3.1 The wall thickness of delivered pipe shall not fall short of the nominal by more than the values below."],
+         [["NPS", "Carbon steel", "Stainless steel"], ["Up to 1", "12.5 %", "11.5 %"], ["Over 1 to 4", "10.5 %", "9.5 %"], ["Over 4 to 8", "8.5 %", "7.5 %"]]),
+    ])

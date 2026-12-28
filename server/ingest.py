@@ -487,6 +487,7 @@ def parse_xlsx(path):
         width = max(max((j for j, v in enumerate(r) if v not in (None, "")), default=0) for _, r in rows) + 1
         header = rows[0][1][:width]
         body = rows[1:] or rows
+        body = list(zip([n for n, _ in body], grounding.fill_down([r[:width] for _, r in body])))  # merged sizes, before the split
         for start in range(0, len(body), 30):
             part = body[start:start + 30]
             for md in _table_parts([header] + [r[:width] for _, r in part]):

@@ -1,10 +1,14 @@
 {
   "model": {
-    "name": "Qwen2.5 1.5B Instruct (Q4_K_M)",
-    "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-    "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-    "size_mb": 1066,
-    "context": 8192,
+    "name": "Qwen2.5 1.5B Instruct (Q3_K_M)",
+    "file": "Qwen2.5-1.5B-Instruct-Q3_K_M-e4.gguf",
+    "url": "https://github.com/dexterity-admin/oil-gas-design-queries/releases/download/model-qwen2.5-1.5b-q3km-e4/Qwen2.5-1.5B-Instruct-Q3_K_M-e4.gguf",
+    "sha256": "e8bc8700785a102ce16e8016f387fc50dc13755f288adc73b4419945ff949edc",
+    "replaces": [
+      "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+    ],
+    "size_mb": 729,
+    "context": 3072,
     "system_suffix": ""
   },
   "runtime": {

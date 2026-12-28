@@ -1,0 +1,35 @@
+name: Artwork
+# Renders the pictures in web/img from design/scene.py. By hand, or when the scene changes on a work branch.
+on:
+  push:
+    branches: ["feat/**"]
+    paths: ["design/**", ".github/workflows/artwork.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shot: [home-dark-off, home-dark-on, home-light-off, home-light-on, line-off, line-on]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - name: Get Blender
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libgl1 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 > /dev/null
+          pip install -q bpy==4.2.0 --extra-index-url https://download.blender.org/pypi/
+          pip install -q pillow
+      - name: Render
+        run: |
+          mkdir out
+          python design/scene.py ${{ matrix.shot }} "$PWD/out/${{ matrix.shot }}.png" | tail -3
+          python -c "from PIL import Image; Image.open('out/${{ matrix.shot }}.png').save('out/${{ matrix.shot }}.webp', quality=84, method=6)"
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with: {name: "art-${{ matrix.shot }}", path: out}

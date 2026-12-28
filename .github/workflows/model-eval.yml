@@ -1,7 +1,7 @@
 name: Model evaluation
 on:
   push:
-    branches: ["claude/**"]
+    branches: ["claude/**", "feat/**"]
     paths: ["eval/**", "desktop/**", "server/**", ".github/workflows/model-eval.yml"]
   workflow_dispatch:
 permissions:
@@ -49,7 +49,7 @@ jobs:
       - name: Evaluate
         env: {LIBRARY_DIR: "${{ github.workspace }}/evallib", DATA_DIR: "${{ github.workspace }}/evalkb", EVAL_MODE: "${{ matrix.mode }}", EVAL_FOLD_SYSTEM: "${{ matrix.fold }}"}
         run: |
-          python eval/make_corpus.py evallib
+          python eval/make_corpus.py evallib --traps
           if [ -n "$LLAMA" ]; then
             LD_LIBRARY_PATH=$(dirname $LLAMA) $LLAMA -m model.gguf -c 8192 --port 8719 -t $(nproc) > llama.log 2>&1 &
           else
@@ -83,7 +83,7 @@ jobs:
       - name: Download, load and ask through the real app exe
         shell: bash
         run: |
-          python eval/make_corpus.py evallib
+          python eval/make_corpus.py evallib --traps
           python -m server > server.log 2>&1 &
           DEXMENTOR_SERVER=http://127.0.0.1:9 ./apps/target/release/DexMentorAsk.exe --no-window &
           sleep 10

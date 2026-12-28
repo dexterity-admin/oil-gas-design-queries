@@ -44,6 +44,8 @@ TOP_K = int(os.getenv("TOP_K", "6"))
 # sources: on an old CPU every extra 1000 characters adds seconds before the first word.
 LOCAL_TOP_K = int(os.getenv("LOCAL_TOP_K", "4"))
 LOCAL_SOURCE_CHARS = int(os.getenv("LOCAL_SOURCE_CHARS", "1400"))
+LOCAL_PROMPT_CHARS = int(os.getenv("LOCAL_PROMPT_CHARS", "7000"))  # fits "context" in desktop/models.json with room for the answer
+LOCAL_PROMPT_TOKENS = int(os.getenv("LOCAL_PROMPT_TOKENS", "2150"))  # "context" less the answer: digits cost far more than letters
 OCR = os.getenv("OCR", "auto").lower()  # auto | off: the built-in reader for scanned pages
 # Threads for the scan reader and the search model. The packaged Library runs under a hard CPU cap
 # (desktop/library_entry.py), where one thread does the same work with less RAM.

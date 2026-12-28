@@ -105,16 +105,18 @@ class PrepareRequest(ChatRequest):
     query: str | None = None
     stage: str | None = None
     answer: str | None = None
+    direct: bool = False  # this app can show an answer written by code (older ones label it "not in the library")
 
 
 class VerifyRequest(BaseModel):
     answer: str
     grounding: str
+    query: str = ""
 
 
 @app.post("/api/prepare")
 def prepare(req: PrepareRequest):
-    return chat.prepare(req.messages, req.style, req.query, req.stage, answer=req.answer)
+    return chat.prepare(req.messages, req.style, req.query, req.stage, answer=req.answer, direct=req.direct)
 
 
 class RewordRequest(BaseModel):
@@ -128,7 +130,7 @@ async def tanglish(req: RewordRequest):
 
 @app.post("/api/verify")
 def verify(req: VerifyRequest):
-    return chat.verify(req.answer, req.grounding)
+    return chat.verify(req.answer, req.grounding, req.query)
 
 
 @app.get("/api/chunks/{chunk_id}")
@@ -159,15 +161,15 @@ def original(doc_id: int):
 
 
 @app.get("/api/docs/{doc_id}/page/{page}.png")
-def page_image(doc_id: int, page: int, chunk: int = 0):
-    """A PDF page rendered as an image, with the cited passage highlighted."""
+def page_image(doc_id: int, page: int, chunk: int = 0, small: int = 0):
+    """A PDF page rendered as an image, with the cited passage highlighted. small=1: a thumbnail for the shelf."""
     d, path = _doc_path(doc_id)
     if d["kind"] != "pdf":
         raise HTTPException(400, "Page images are only available for PDF files.")
     c = store.get_chunk(chunk) if chunk else None
     if not (c and c["doc_id"] == doc_id and c["page"] == page):
         c, chunk = None, 0  # an unknown highlight must not create a new cache file
-    cache = config.CACHE_DIR / ("%d-%s-%d-%d.png" % (doc_id, d["stamp"], page, chunk))
+    cache = config.CACHE_DIR / ("%d-%s-%d-%d%s.png" % (doc_id, d["stamp"], page, chunk, "-s" if small else ""))
     if not cache.exists():
         with PDF_LOCK, pymupdf.open(path) as doc:
             if not 1 <= page <= len(doc):
@@ -177,7 +179,7 @@ def page_image(doc_id: int, page: int, chunk: int = 0):
                 for r in c["rects"]:
                     pg.draw_rect(pymupdf.Rect(r) + (-2, -2, 2, 2), color=(0.95, 0.6, 0.0),
                                  fill=(1.0, 0.85, 0.2), fill_opacity=0.28, width=0.8)
-            zoom = min(2.0, 1500 / max(pg.rect.width, 1))
+            zoom = min(2.0, (300 if small else 1500) / max(pg.rect.width, 1))
             png = pg.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
         cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_suffix(".%d.tmp" % threading.get_ident())

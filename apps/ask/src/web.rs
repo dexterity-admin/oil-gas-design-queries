@@ -189,6 +189,7 @@ async fn fallback(req: Request) -> Response {
                 "ico" => "image/x-icon",
                 "woff2" => "font/woff2",
                 "jpg" => "image/jpeg",
+                "webp" => "image/webp",
                 _ => "application/octet-stream",
             };
             return ([(header::CONTENT_TYPE, ty), (header::CACHE_CONTROL, "no-cache")], f.contents()).into_response();
