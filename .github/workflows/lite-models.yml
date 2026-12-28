@@ -11,16 +11,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {label: qwen2.5-1.5b-Q4_K_M-now, repo: Qwen/Qwen2.5-1.5B-Instruct-GGUF, pat: "q4_k_m", ctx: 8192}
-          - {label: qwen2.5-1.5b-Q4_K_M, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "Q4_K_M", ctx: 3072}
-          - {label: qwen2.5-1.5b-IQ4_XS, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "IQ4_XS", ctx: 3072}
-          - {label: qwen2.5-1.5b-Q3_K_L, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "Q3_K_L", ctx: 3072}
-          - {label: qwen2.5-1.5b-Q3_K_M, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "Q3_K_M", ctx: 3072}
-          - {label: qwen3.5-0.8b-Q4_K_M, repo: unsloth/Qwen3.5-0.8B-GGUF, pat: "Q4_K_M", ctx: 3072}
-          - {label: qwen3.5-0.8b-Q8_0, repo: unsloth/Qwen3.5-0.8B-GGUF, pat: "Q8_0", ctx: 3072}
-          - {label: granite-4.0-h-1b-Q4_K_M, repo: ibm-granite/granite-4.0-h-1b-GGUF, pat: "Q4_K_M", ctx: 3072}
-          - {label: qwen2.5-0.5b-Q8_0, repo: Qwen/Qwen2.5-0.5B-Instruct-GGUF, pat: "q8_0", ctx: 3072}
-          - {label: gemma-3-1b-Q4_K_M, repo: bartowski/google_gemma-3-1b-it-GGUF, pat: "Q4_K_M", ctx: 3072}
+          - {label: q15-IQ4_XS-kv8, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "IQ4_XS", to: "", emb: "", ctx: 3072}
+          - {label: q15-IQ4_XS-emb4-kv8, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "f16", to: "IQ4_XS", emb: "q4_K", ctx: 3072}
+          - {label: q15-IQ4_XS-emb3-kv8, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "f16", to: "IQ4_XS", emb: "q3_K", ctx: 3072}
+          - {label: q15-IQ3_M-emb4-kv8, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "f16", to: "IQ3_M", emb: "q4_K", ctx: 3072}
+          - {label: q15-Q3_K_M-emb4-kv8, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "f16", to: "Q3_K_M", emb: "q4_K", ctx: 3072}
+          - {label: q15-IQ3_XS-emb4-kv8, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "f16", to: "IQ3_XS", emb: "q4_K", ctx: 3072}
+          - {label: llama3.2-1b-Q4_K_M-kv8, repo: bartowski/Llama-3.2-1B-Instruct-GGUF, pat: "Q4_K_M", to: "", emb: "", ctx: 3072}
+          - {label: qwen3-0.6b-Q8_0-kv8, repo: Qwen/Qwen3-0.6B-GGUF, pat: "Q8_0", to: "", emb: "", ctx: 3072}
+          - {label: lfm2.5-1.2b-Q4_K_M, repo: LiquidAI/LFM2.5-1.2B-Instruct-GGUF, pat: "Q4_K_M", to: "", emb: "", ctx: 3072}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,12 +32,20 @@ jobs:
           cd rt && for f in *.zip; do [ -f "$f" ] && unzip -q "$f"; done; for f in *.tar.gz; do [ -f "$f" ] && tar xzf "$f"; done; cd ..
           FILE=$(curl -s "https://huggingface.co/api/models/${{ matrix.repo }}" | python -c "import json,sys; print(next(s['rfilename'] for s in json.load(sys.stdin)['siblings'] if '${{ matrix.pat }}.gguf' in s['rfilename'] and 'mmproj' not in s['rfilename']))")
           echo "FILE $FILE"; curl -sSL --fail --retry 3 -o model.gguf "https://huggingface.co/${{ matrix.repo }}/resolve/main/$FILE"; ls -la model.gguf
+      - name: Make the smaller file
+        if: matrix.to != ''
+        run: |
+          IM=$(curl -s "https://huggingface.co/api/models/${{ matrix.repo }}" | python -c "import json,sys; print(next((s['rfilename'] for s in json.load(sys.stdin)['siblings'] if 'imatrix' in s['rfilename'].lower()), ''))")
+          echo "IMATRIX $IM"; [ -n "$IM" ] && curl -sSL --fail -o im.dat "https://huggingface.co/${{ matrix.repo }}/resolve/main/$IM"
+          Q=$(realpath "$(find rt -name llama-quantize -type f | head -1)"); chmod +x "$Q"
+          LD_LIBRARY_PATH=$(dirname "$Q") "$Q" --imatrix im.dat --token-embedding-type ${{ matrix.emb }} model.gguf small.gguf ${{ matrix.to }} 4 2>&1 | tail -6
+          mv small.gguf model.gguf; ls -la model.gguf
       - name: Ask, two threads as on an office PC
         env: {LIBRARY_DIR: "${{ github.workspace }}/evallib", DATA_DIR: "${{ github.workspace }}/evalkb", EVAL_MODE: local}
         run: |
           python eval/make_corpus.py evallib --traps
           BIN=$(realpath "$(find rt -name llama-server -type f | head -1)"); chmod +x "$BIN"
-          LD_LIBRARY_PATH=$(dirname "$BIN") "$BIN" -m model.gguf -c ${{ matrix.ctx }} --port 8719 -t 2 -b 256 -ub 256 --no-repack -np 1 -cram 0 --reasoning-budget 0 > llama.log 2>&1 &
+          LD_LIBRARY_PATH=$(dirname "$BIN") "$BIN" -m model.gguf -c ${{ matrix.ctx }} --port 8719 -t 2 -b 256 -ub 256 --no-repack -np 1 -cram 0 -fa on -ctk q8_0 -ctv q8_0 --reasoning-budget 0 > llama.log 2>&1 &
           for i in $(seq 120); do curl -sf http://127.0.0.1:8719/health > /dev/null && break; sleep 1; done
           curl -sf http://127.0.0.1:8719/health || { tail -20 llama.log; exit 1; }
           python eval/run_eval.py http://127.0.0.1:8719 ${{ matrix.label }}
