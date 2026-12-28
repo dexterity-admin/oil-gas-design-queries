@@ -183,10 +183,18 @@ def other_dimension(question, chunks):
 
 def _cell_match(cell, label, qtokens, qnums):
     """2 if this key cell clearly matches the question, 0 if not, None if the question gives a value
-    of this column's kind that this cell does not cover."""
+    of this column's kind that this cell does not cover. A range with a condition ("20 and over - welded"):
+    3 when the question states the condition too, 1 when the size fits but the condition is not confirmed."""
     c = _frac(cell.strip())
     if not c:
         return 0
+    m = re.match(r"(.*?\S)(?:\s+[-\u2013\u2014]\s+|,\s+)(\D.*)$", c)
+    if m and _range(m.group(1))[0]:
+        fits, extra = _cell_match(m.group(1), label, qtokens, qnums), _tokens(m.group(2))
+        if fits != 2:
+            return fits
+        stated = extra and all(t.isalpha() and t in qtokens for t in extra) and re.fullmatch(r"[A-Za-z ,-]+", m.group(2))
+        return 3 if stated and not set(qtokens) & {"not", "non", "no", "without", "except"} else 1
     test, cell_unit = _range(c)
     units = _label_units(label) | ({cell_unit} if cell_unit else set())
     bound = [v for v, us in qnums if us & units]  # a number may only be compared with a column of its own unit
@@ -208,6 +216,21 @@ def _cell_match(cell, label, qtokens, qnums):
     return 0
 
 
+SEVERAL = "Rows that fit the question (it does not say which one, so give each with its condition):"
+
+
+def _pick(body, results):
+    """(rows that fit best, rows that may apply when no single one is certain) from the key-cell matches of each row."""
+    sums = [0 if None in res or 1 in res or max(res, default=0) < 2 else sum(res) for res in results]
+    best = max(sums, default=0)
+    hits = [i for i, s in enumerate(sums) if s == best > 0]
+    # The size fits these too, under a condition the question does not state. Only a row whose own condition is stated wins.
+    open_rows = [i for i, res in enumerate(results) if None not in res and 1 in res]
+    if open_rows and not any(3 in results[i] for i in hits):
+        return [], [body[i] for i in sorted(hits + open_rows)]
+    return [body[i] for i in hits], [body[i] for i in hits] if len(hits) > 1 else []
+
+
 def table_text(md, question, max_other=12):
     """A table as labelled rows, with the row (and value) that fits the question put first.
     Returns (text, numeric values of the matched row)."""
@@ -221,16 +244,12 @@ def table_text(md, question, max_other=12):
     sized = lambda h: bool(set(re.findall(r"[a-z]+", h.lower())) & {"nps", "nb", "dn"})
     keys = [i for i in range(len(head)) if _is_key(i, [r[i] for r in body]) or sized(head[i])]
     line = lambda r: "; ".join("%s: %s" % (h, v) for h, v in zip(head, r) if v)
-    scored, uncovered = [], set()
-    for r in body:
-        results = [_cell_match(r[i], head[i], qtokens, qnums) for i in keys]
-        scored.append(None if None in results else sum(results))
-        uncovered |= {head[i] for i, res in zip(keys, results) if res is None}
-    best = max([s for s in scored if s is not None], default=0)
-    hits = [r for r, s in zip(body, scored) if s == best] if best >= 2 else []
+    results = [[_cell_match(r[i], head[i], qtokens, qnums) for i in keys] for r in body]
+    scored = [None if None in res else sum(res) for res in results]
+    hits, maybe = _pick(body, results)
     # A column the question gives a value for, which no row covers, means the table does not answer it.
-    asked = {head[i] for i in keys for r in body if _cell_match(r[i], head[i], qtokens, qnums) in (2, None)}
-    out_of_range = [h for h in asked if not any(_cell_match(r[keys_i], h, qtokens, qnums) == 2
+    asked = {head[i] for i in keys for r in body if _cell_match(r[i], head[i], qtokens, qnums) != 0}
+    out_of_range = [h for h in asked if not any(_cell_match(r[keys_i], h, qtokens, qnums)
                                                  for r in body for keys_i in [head.index(h)])]
     # The same for columns headed by a range ("Up to 200 C", "201 to 400 C"): 450 C is in none of them.
     spans = []
@@ -272,11 +291,16 @@ def table_text(md, question, max_other=12):
         if out_of_range:
             out.append("NOTE: no row of this table covers the %s asked about. This table does not answer the question."
                        % " / ".join(out_of_range))
-        out.append("Table, one row per line:")
-        shown = body[:40]
+        several = maybe if not out_of_range and len(maybe) < len(body) else []
+        if several:
+            out.append(SEVERAL)
+            out += ["- " + line(r) for r in several[:40]]
+        others = [r for r in body if not any(r is x for x in several)]
+        out.append("Other rows of the same table (do not use them for this question):" if several else "Table, one row per line:")
+        shown = others[:max_other if several else 40]
         out += ["- " + line(r) for r in shown]
-        if len(body) > len(shown):
-            out.append("- (%d more rows not shown)" % (len(body) - len(shown)))
+        if len(others) > len(shown):
+            out.append("- (%d more rows not shown)" % (len(others) - len(shown)))
     return "\n".join(out), values
 
 
@@ -409,7 +433,7 @@ def other_row_numbers(answer, source_text):
         matched |= {abs(v) for v, _, _ in _numbers(lines[-1])}
     for ln in lines:
         s = ln.strip()
-        if s == "Row that matches the question:":
+        if s in ("Row that matches the question:", SEVERAL):
             mode = "match"
         elif s.startswith("Other rows of the same table"):
             mode = "other"
@@ -591,6 +615,42 @@ def wrong_column_numbers(answer, source_text, question):
     return bad
 
 
+def _listed(text):
+    """{code: kind} of the standards and grades in a cell; codes of one kind (A53, A106, API 5L) are alternatives."""
+    up = text.upper()
+    out = {re.sub(r"\s", "", c).lower(): "standard" for c in re.findall(r"\bAPI\s?\d+[A-Z]*\b", up)}
+    for c in _codes(text):
+        kind = re.match(r"[a-z]+", c).group(0)
+        if kind != "api":
+            out[c] = "standard" if kind == "a" else kind
+    return out
+
+
+def some_of_several(answer, source_text, question):
+    """What the answer names as THE answer although the sources list others beside it: one standard out of a cell that
+    lists three, or the value of one row when several rows fit and the question does not say which."""
+    blocks, body, bad = _source_blocks(source_text), _answer_body(answer), []
+    values = [v for b in blocks for _, v in _cells(b)]
+    given, named = _listed(body), _listed(question)
+    for code, kind in given.items():
+        homes = [cell for cell in map(_listed, values) if code in cell]
+        left_out = [{c for c, k in cell.items() if k == kind} - set(given) for cell in homes]
+        if homes and all(left_out) and not any(set(cell) & set(named) for cell in homes):
+            bad.append(code.upper())
+    mine = {abs(v) for v, _, _ in _numbers(_frac(question))}
+    said = {abs(v) for v, _, _ in _numbers(_frac(body))}
+    for b in blocks:
+        if SEVERAL not in b:
+            continue
+        rows = [dict(_cells(ln)) for ln in b.split(SEVERAL, 1)[1].split("\nOther rows", 1)[0].splitlines() if ln.startswith("- ")]
+        for h in {h for r in rows for h in r}:
+            cells = [{abs(v) for v, _, _ in _numbers(_frac(r.get(h, "")))} for r in rows]
+            taken = said & set().union(*cells) - set.intersection(*cells) - mine
+            if taken and not set().union(*cells) <= said | mine:
+                bad += ["%g" % v for v in sorted(taken) if "%g" % v not in bad]
+    return bad
+
+
 def rules(source_text, question):
     """[(rule sentence, calculated value, base value, does its special condition stand in the question)]. "Reduce by 25
     percent where valves are present" applies only when the question speaks of a valve."""
@@ -712,15 +772,16 @@ def direct_value(question, chunks):
         head, body = rows[0], rows[2:]
         sized = lambda h: bool(set(re.findall(r"[a-z]+", h.lower())) & {"nps", "nb", "dn"})
         keys = [i for i in range(len(head)) if _is_key(i, [r[i] for r in body]) or sized(head[i])]
-        hits = []
-        for r in body:
-            m = {i: _cell_match(r[i], head[i], qtokens, qnums) for i in keys}
-            if None not in m.values() and 2 in m.values():
-                hits.append((r, [i for i in keys if m[i] == 2]))
+        results = [[_cell_match(r[i], head[i], qtokens, qnums) for i in keys] for r in body]
+        fits = [(r, [i for i, x in zip(keys, res) if x in (2, 3)], 3 in res) for r, res in zip(body, results)
+                if None not in res and max(res, default=0) >= 2]
+        stated = [f for f in fits if f[2]]  # "20 and over - welded", and the question says welded
+        hits = stated or ([] if any(None not in res and 1 in res for res in results) else fits)
         if len(hits) != 1:
             continue
-        r, by = hits[0]
-        bare = lambda h: re.sub(r"\(.*?\)|\bin (?:mm|inch|m)\b", "", h)
+        r, by, _ = hits[0]
+        # The standard printed in a header is not something the question has to say: the answer shows the whole header.
+        bare = lambda h: _CODE.sub("", re.sub(r"\(.*?\)|\bin (?:mm|inch|m)\b|\bASTM\b", "", h))
         target = [i for i in range(len(head)) if i not in by and r[i] and _strict_words(bare(head[i]))
                   and _strict_words(bare(head[i])) <= asked_x]
         if len(target) != 1:

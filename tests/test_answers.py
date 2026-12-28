@@ -248,3 +248,54 @@ def test_the_column_of_another_standard_is_held_back_even_when_the_text_has_the_
     text = chunk("Straightness: the thumb rule is that 1 mm per meter is acceptable.", "Tolerances", "text")
     for name in ("ASTM A106M", "ASTM A106", "a106"):
         assert shown(answer, "OD tolerance for NPS 6 pipe as per " + name, [od, text]) is ok
+
+
+# Made-up values in the layout of a real table: conditions in the size column, first row swapped as printed.
+WALL = chunk(table(("NPS", "DN", "Carbon Steel ASTM A53M & 106M", "Stainless Steel ASTM A312M"),
+                   ("6 to 65", "\u215bto 2 \u00bd", "-11.5% minimum", "+21.0 / - 11.5%"),
+                   ("3 to 18, t/D \u2264 5%", "80 to 450, t/D \u2264 5%", "-11.5% minimum", "+23.5 / - 11.5%"),
+                   ("3 to 18, t/D > 5%", "80 to 450, t/D > 5%", "-11.5% minimum", "+14.0 / - 11.5%"),
+                   ("20 and over - welded", "500 and over - welded", "-11.5% minimum", "+16.5 / - 11.5%"),
+                   ("20 and over - seamless, t/D \u2264 5%", "500 and over - seamless, t/D \u2264 5%", "-11.5% minimum", "+23.5 / - 11.5%"),
+                   ("20 and over - seamless, t/D > 5%", "500 and over - seamless, t/D > 5%", "-11.5% minimum", "+14.0 / - 11.5%")),
+             "Tolerances for Wall Thickness of Pipe")
+
+
+@pytest.mark.parametrize("q,answer,ok", [
+    ("Wall thickness tolerance for stainless steel pipe NPS 20 and over, welded", "It is +14.0 / - 11.5% [1].", False),
+    ("Wall thickness tolerance for stainless steel pipe NPS 20 and over, welded", "It is +16.5 / - 11.5% [1].", True),
+    ("Wall thickness tolerance for welded stainless steel pipe NPS 24", "It is +23.5 / - 11.5% [1].", False),
+    ("Wall thickness tolerance for stainless steel pipe NPS 10", "It is +23.5 / - 11.5% [1].", False),  # t/D is not given
+    ("Wall thickness tolerance for stainless steel pipe NPS 24, not welded", "It is +16.5 / - 11.5% [1].", False),
+])
+def test_a_row_with_a_condition_counts_only_when_the_question_states_it(q, answer, ok):
+    assert shown(answer, q, [WALL]) is ok
+
+
+def test_code_reads_the_row_whose_condition_is_stated_and_no_other():
+    ask = lambda q: g.direct_value(q, [WALL])
+    assert ask("Wall thickness tolerance for stainless steel pipe NPS 20 and over, welded")[0] == "+16.5 / - 11.5%"
+    assert ask("Wall thickness tolerance for stainless steel pipe NPS 24") is None
+    assert ask("Wall thickness tolerance for seamless stainless steel pipe NPS 24") is None
+    assert ask("Wall thickness tolerance for stainless steel pipe NPS 24, not welded") is None
+
+
+@pytest.mark.parametrize("q,answer,ok", [
+    ("Which ASTM standard is used for carbon steel pipe?", "A53 Gr B is used [1].", False),
+    ("Which ASTM standard is used for carbon steel pipe?", "A53 Gr B and A106 Gr B are used [1].", False),
+    ("Which ASTM standard is used for carbon steel pipe?", "A53 Gr B, A106 Gr B and API 5L Gr B are used [1].", True),
+    ("Is A106 used for carbon steel pipe?", "Yes, A106 Gr B is used [1].", True),
+    ("Which ASTM standard is used for stainless steel pipe?", "A312 is used [1].", True),
+    ("Which grade is used for low temp carbon steel pipe?", "A333 Gr 6 is used [1].", True),
+])
+def test_one_of_several_listed_standards_is_not_the_answer(q, answer, ok):
+    mats = chunk(table(("Carbon steel", "Stainless steel", "Low temp carbon steel"),
+                       ("A53 Gr B A106 Gr B API 5L Gr B", "A312 Gr TP304 A312 Gr TP316", "A333 Gr 6"),
+                       ("Used up to 425 C", "Used for corrosive fluid", "Used below -29 C")), "Pipe material")
+    assert shown(answer, q, [mats]) is ok
+
+
+@pytest.mark.parametrize("answer,ok", [("The torque is 190 Nm [1].", False),
+                                       ("The torque is 190 Nm on 150# and 215 Nm on 300# [1].", True)])
+def test_one_of_several_rows_is_not_the_answer(answer, ok):
+    assert shown(answer, "What torque should I use for M20 bolts?", [BOLT]) is ok

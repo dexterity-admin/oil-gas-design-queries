@@ -272,15 +272,17 @@ def verify(answer, grounding_text, question=""):
     column = [n for n in grounding.wrong_column_numbers(text, grounding_text, question) if n not in row]
     missed, wrongly = grounding.misused_rules(text, grounding_text, question)
     units = grounding.wrong_units(text, grounding_text)
+    partly = [n for n in grounding.some_of_several(text, grounding_text, question) if n not in row + column]
     reason = ("it contained a value that is not in the documents" if unverified else
               "it used a table row that does not match the question" if row else
               "it used a column or table about something else" if column else
+              "it gave only one of several entries that fit your question" if partly else
               "it left out a rule that applies here: \u201c%s\u201d" % missed[0] if missed else
               "it used a rule whose condition is not in your question: \u201c%s\u201d" % wrongly[0] if wrongly else
               "it gave a value in a different unit from the document (%s)" % ", ".join(units) if units else "")
     if not text:
         reason = "the model gave no answer"
-    return {"unverified": unverified, "other_row": row + column, "withheld": bool(reason), "refused": False, "reason": reason,
+    return {"unverified": unverified, "other_row": row + column + partly, "withheld": bool(reason), "refused": False, "reason": reason,
             "message": "I am not certain about this one, so I am not giving a value. My draft was held back because %s. "
                        "Please read the page: the closest pages are listed with this answer." % reason if reason else ""}
 
