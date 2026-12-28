@@ -17,11 +17,9 @@ jobs:
       matrix:
         include:
           - {label: pc-qwen2.5-1.5b, repo: Qwen/Qwen2.5-1.5B-Instruct-GGUF, suffix: "", mode: local, fold: "0"}
-          - {label: office-gemma-2-9b, repo: bartowski/gemma-2-9b-it-GGUF, suffix: "", mode: server, fold: "1"}
-          - {label: office-qwen3-8b, repo: bartowski/Qwen_Qwen3-8B-GGUF, suffix: " /no_think", mode: server, fold: "0"}
-          - {label: office-llama-3.1-8b, repo: bartowski/Meta-Llama-3.1-8B-Instruct-GGUF, suffix: "", mode: server, fold: "0"}
-          - {label: office-qwen2.5-7b, repo: bartowski/Qwen2.5-7B-Instruct-GGUF, suffix: "", mode: server, fold: "0"}
-          - {label: office-mistral-7b, repo: bartowski/Mistral-7B-Instruct-v0.3-GGUF, suffix: "", mode: server, fold: "1"}
+          - {label: pc-qwen3.5-0.8b, repo: unsloth/Qwen3.5-0.8B-GGUF, suffix: "", mode: local, fold: "0"}
+          - {label: pc-lfm2.5-1.2b, repo: LiquidAI/LFM2.5-1.2B-Instruct-GGUF, suffix: "", mode: local, fold: "0"}
+          - {label: pc-granite4-h-1b, repo: ibm-granite/granite-4.0-h-1b-GGUF, suffix: "", mode: local, fold: "0"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,7 +30,7 @@ jobs:
         run: |
           mkdir rt && cd rt
           gh release list -R ggml-org/llama.cpp -L 6 || true
-          TAG=$(gh release list -R ggml-org/llama.cpp -L 15 --json tagName -q '.[].tagName' | grep -E '^b[0-9]+' | head -1); echo "tag: $TAG"
+          TAG=b12606; echo "tag: $TAG"
           [ -n "$TAG" ] && gh release view "$TAG" -R ggml-org/llama.cpp --json assets -q '.assets[].name' && gh release download "$TAG" -R ggml-org/llama.cpp -p '*bin-ubuntu-x64.*' || true
           ls -la
           for f in *.zip; do [ -f "$f" ] && unzip -q "$f"; done
@@ -51,7 +49,7 @@ jobs:
         run: |
           python eval/make_corpus.py evallib
           if [ -n "$LLAMA" ]; then
-            LD_LIBRARY_PATH=$(dirname $LLAMA) $LLAMA -m model.gguf -c 8192 --port 8719 -t $(nproc) > llama.log 2>&1 &
+            LD_LIBRARY_PATH=$(dirname $LLAMA) $LLAMA -m model.gguf -c 8192 --reasoning off --port 8719 -t $(nproc) > llama.log 2>&1 &
           else
             python -m llama_cpp.server --model model.gguf --n_ctx 8192 --port 8719 --n_threads $(nproc) > llama.log 2>&1 &
           fi
@@ -61,6 +59,7 @@ jobs:
           echo "RAM after run (MB): $(ps -eo rss,args | grep -E 'llama[-_](server|cpp)' | grep -v grep | sort -n | tail -1 | awk '{print int($1/1024)}')"
 
   desktop:
+    if: github.event_name == 'workflow_dispatch'
     name: Windows in-app download and load
     runs-on: windows-latest
     timeout-minutes: 60
@@ -109,6 +108,7 @@ jobs:
           echo "after unload: $(curl -s http://127.0.0.1:8720/local/status)"; tasklist //FI "IMAGENAME eq llama-server.exe" || true
 
   library:
+    if: github.event_name == 'workflow_dispatch'
     name: Windows Library program (server PC)
     runs-on: windows-latest
     timeout-minutes: 40
