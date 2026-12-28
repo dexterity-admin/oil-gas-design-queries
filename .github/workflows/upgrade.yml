@@ -1,0 +1,69 @@
+name: Upgrade test
+# Test only: the real installers over the released 1.0.20, the way the apps update themselves. Not for merging.
+on:
+  push: {branches: ["claude/lite-models"], paths: [".github/workflows/upgrade.yml"]}
+permissions: {contents: read, actions: read}
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env: {PYTHONUTF8: "1", RUN: "52303210960", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: feat/fast-safe-answers}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: |
+          pip install -q -r requirements.txt; python eval/make_corpus.py corpus --traps
+          gh release download v1.0.20 -p '*Setup.exe' -D old; gh run download $RUN -n installers -D new; ls -la old new
+      - name: Install 1.0.20 as a user would, with a document, a chat and its model
+        run: |
+          cat > lib.sh <<'S'
+          A=http://127.0.0.1:8720; L=http://127.0.0.1:8700
+          setup() { MSYS_NO_PATHCONV=1 timeout 300 "$1" /SILENT /NORESTART $2 & wait $! || { echo "FAIL installer $1"; exit 1; }; }
+          up() { for i in $(seq 90); do curl -sf $1 >/dev/null && return; sleep 2; done; echo "FAIL $1 did not start"; exit 1; }
+          must() { grep -qE "$2" <<<"$1" || { echo "FAIL expected $2 in: ${1:0:600}"; exit 1; }; echo "ok: $2"; }
+          model() { curl -s -X POST $A/local/download; for i in $(seq 200); do S=$(curl -s $A/local/status); grep -qE '"state": ?"(ready|running)"' <<<"$S" && break; grep -qE '"error": ?"[^"]' <<<"$S" && { echo "FAIL $S"; exit 1; }; sleep 3; done; must "$S" '"state": ?"(ready|running)"'; ls -la "$LOCALAPPDATA/DexMentor/models"; }
+          ask() { curl -s -X POST -H 'Content-Type: application/json' --data "{\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}],\"style\":\"english\"}" $A/api/prepare; }
+          S
+          . ./lib.sh
+          setup old/DexMentorLibrary-Setup.exe; up $L/api/status; curl -s $L/api/status | cut -c1-200; echo
+          for f in "DDS-ME-020 Bolt Torque Chart.xlsx" "DDS-ST-001 Tank Design Basis.pdf"; do curl -sf -X PUT --data-binary "@corpus/$f" "$L/api/admin/files/${f// /%20}"; done
+          setup old/DexMentorAsk-Setup.exe
+          "$LOCALAPPDATA/Programs/DexMentor Ask/DexMentorAsk.exe" --no-window & up $A/local/status; sleep 10
+          must "$(curl -s $A/local/status)" '"version": ?"1.0.20"'
+          curl -sf -X PUT -H 'Content-Type: application/json' --data '{"chats":[{"id":"c1","title":"Before the update","updated":1,"messages":[{"role":"user","content":"hold time?"},{"role":"assistant","content":"48 hours [1]","sources":[{"n":1,"doc":"x.pdf","loc":"Page 1"}]}]}],"current":"c1"}' $A/local/chats
+          model; must "$(ls "$LOCALAPPDATA/DexMentor/models")" 'q4_k_m'
+      - name: Update Ask first, while it runs, against the old Library
+        run: |
+          . ./lib.sh
+          setup new/DexMentorAsk-Setup.exe /UPDATE=1; sleep 8; up $A/local/status
+          S=$(curl -s $A/local/status); echo "$S"; grep -q '"version": *"1.0.20"' <<<"$S" && { echo "FAIL still 1.0.20"; exit 1; }
+          must "$(curl -s $A/local/chats)" 'Before the update'
+          must "$(curl -s $A/)" 'Dex[Mm]entor|DEXMENTOR'
+          for i in $(seq 20); do curl -s $A/local/status | grep -qE '"server_url": ?"http' && break; sleep 3; done
+          must "$(ask 'What is the hydrotest hold time for a tank above 15 m diameter?')" 'Tank Design Basis'
+          model
+          must "$(ls "$LOCALAPPDATA/DexMentor/models")" 'Q3_K_M-e4'
+          ls "$LOCALAPPDATA/DexMentor/models" | grep -q q4_k_m && { echo "FAIL old model left behind"; exit 1; } || echo "ok: old model removed"
+          tail -20 "$LOCALAPPDATA/DexMentor/ask.log"
+      - name: Update the Library while it runs
+        run: |
+          . ./lib.sh
+          D=$(curl -s $L/api/status | grep -oE '"documents":[0-9]+' | head -1); echo "before: $D"
+          setup new/DexMentorLibrary-Setup.exe /UPDATE=1; sleep 5; up $L/api/status
+          S=$(curl -s $L/api/status); echo "${S:0:300}"; grep -q '"version":"1.0.20"' <<<"$S" && { echo "FAIL still 1.0.20"; exit 1; }
+          must "$S" "$D"
+          for q in 'What is the hydrotest hold time for a tank above 15 m diameter?' 'What torque should I use for M20 bolts on a 300# flange?'; do ask "$q" | cut -c1-300; echo; done
+          must "$(ask 'What torque should I use for M20 bolts on a 300# flange?')" '\*\*215\*\*'
+          must "$(ask 'What is the hydrotest hold time for a tank above 15 m diameter?')" '\*\*48\*\*'
+          curl -s -X POST -H 'Content-Type: application/json' --data '{"model":"x","temperature":0,"max_tokens":20,"messages":[{"role":"user","content":"Say OK."}]}' $A/llm/v1/chat/completions | cut -c1-300
+          [ "$(tasklist //FI "IMAGENAME eq DexMentorAsk.exe" //NH | grep -c DexMentorAsk)" = 1 ] || { echo "FAIL more than one Ask"; exit 1; }
+          [ "$(tasklist //FI "IMAGENAME eq DexMentorLibrary.exe" //NH | grep -c DexMentorLibrary)" = 1 ] || { echo "FAIL more than one Library"; exit 1; }
+          echo UPGRADE TEST PASSED
+      - name: Roll back to 1.0.20 over the new version
+        run: |
+          . ./lib.sh
+          setup old/DexMentorAsk-Setup.exe /UPDATE=1; sleep 8; up $A/local/status
+          must "$(curl -s $A/local/status)" '"version": ?"1.0.20"'; must "$(curl -s $A/local/chats)" 'Before the update'
