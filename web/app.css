@@ -273,11 +273,11 @@ header{background:linear-gradient(var(--raise),var(--panel));box-shadow:0 1px 0 
 .hero{position:relative;max-width:none;margin:0;min-height:100%;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
 .scene{position:absolute;right:-4%;top:-3%;width:min(86%,1240px);aspect-ratio:1720/1180;pointer-events:none;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 24%);mask-image:linear-gradient(90deg,transparent 0,#000 24%)}
 .scene img,.scene svg{position:absolute;inset:0;width:100%;height:100%;fill:initial;stroke:none}
-.scene path{fill:none;stroke:#fff;stroke-width:88;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:1 1}.scene rect{fill:#fff}
+.scene path{fill:none;stroke:#fff;stroke-width:72;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:1 1}.scene rect{fill:#fff}
 .hero.in .scene path{animation:dx-draw 2.2s cubic-bezier(.45,.05,.3,1) .35s backwards}
 .hero.in .scene rect{animation:dx-show .5s ease-out 2.2s backwards}
 @keyframes dx-show{from{opacity:0}}
-.pitch{position:relative;padding:clamp(24px,5vh,56px) 0 0 clamp(22px,4vw,56px);max-width:520px}
+.pitch{position:relative;padding:clamp(24px,5vh,56px) 0 0 clamp(22px,4vw,56px);max-width:660px}
 .hero h1{font:700 clamp(40px,4.6vw,66px)/.98 var(--display);letter-spacing:-.015em;margin:0 0 16px;text-transform:none}
 .hero h1 em{font-style:normal;color:var(--hot)}:root[data-theme="light"] .hero h1 em{color:#a85a00}
 .hero p{font-size:17px;max-width:36ch;margin:0;color:var(--ink);opacity:.82}

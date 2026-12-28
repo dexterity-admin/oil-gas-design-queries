@@ -1,10 +1,14 @@
 {
   "model": {
-    "name": "Qwen2.5 1.5B Instruct (Q4_K_M)",
-    "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-    "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-    "size_mb": 1066,
-    "context": 8192,
+    "name": "Qwen2.5 1.5B Instruct (IQ4_XS)",
+    "file": "Qwen2.5-1.5B-Instruct-IQ4_XS.gguf",
+    "url": "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/9eadc66189c7641e1ddd226b8267a9119b2ce2d4/Qwen2.5-1.5B-Instruct-IQ4_XS.gguf",
+    "sha256": "6a5911b95eacbfe2d5ac45b529c7de822530e4cb7a58ac162f16ae64e166dae4",
+    "replaces": [
+      "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+    ],
+    "size_mb": 854,
+    "context": 3072,
     "system_suffix": ""
   },
   "runtime": {

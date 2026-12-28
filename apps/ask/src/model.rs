@@ -424,6 +424,10 @@ pub fn download() {
         if !model_path().exists() {
             let m = &MANIFEST["model"];
             fetch(&s(&m["url"]), &model_path(), "Downloading the language model", &s(&m["sha256"]))?;
+            // the model this one replaces: 1 GB of disk that nothing reads any more
+            for old in m["replaces"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                let _ = fs::remove_file(model_path().with_file_name(old));
+            }
         }
         if accel().is_null() {
             // Note the graphics card, but do not test it: that is the engineer's choice (see the top of this file).
@@ -474,6 +478,9 @@ fn start(kind: &str) -> Result<Child, String> {
     );
     if kind == "gpu" {
         cmd.extend(["-ngl".into(), "99".into()]);
+    } else {
+        // the conversation memory at 8 bits: half the size, same answers on the 68 test questions
+        cmd.extend(["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"].map(String::from));
     }
     let child = Command::new(&cmd[0])
         .args(&cmd[1..])
@@ -576,7 +583,7 @@ pub fn ensure_model() -> Result<(), String> {
         return Ok(());
     }
     // Loading the model with too little free memory makes the whole PC page to disk: refuse instead.
-    let need = (MANIFEST["model"]["size_mb"].as_u64().unwrap_or(1000) + 512) << 20;
+    let need = (MANIFEST["model"]["size_mb"].as_u64().unwrap_or(1000) + 300) << 20; // the file, and 137 MB of its own (measured), with a margin
     let free = job::free_memory();
     if free > 0 && free < need {
         let msg = format!(

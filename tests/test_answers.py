@@ -225,3 +225,14 @@ def test_a_temperature_beyond_the_last_column_is_not_answered():
     wool = chunk(table(("Pipe size (inch)", "Up to 200 C (mm)", "201 to 400 C (mm)"), ("Up to 2", "40", "60"), ("3 to 8", "50", "80")), "INSULATION THICKNESS")
     assert chat._lean_block([wool], "Mineral wool thickness for a 6 inch pipe at 450 C?")[2] == "450 C"
     assert not chat._lean_block([wool], "Mineral wool thickness for a 6 inch pipe at 300 C?")[2]
+
+
+def test_a_long_conversation_still_fits_the_small_working_memory(monkeypatch):
+    long = [{"role": r, "content": "word " * 700} for r in ("user", "assistant") * 3]
+    chunks = [dict(RULES, text=("Pipe supports shall be checked. " * 200)[:6000], id=i, page=i) for i in range(1, 5)]
+    monkeypatch.setattr(chat.store, "hybrid_search", lambda *a, **k: [dict(c) for c in chunks])
+    monkeypatch.setattr(chat.ingest, "embed_query", lambda q: None)
+    q = "How shall pipe supports be checked?"
+    p = chat.prepare(long + [{"role": "user", "content": q}])
+    assert len(p["system"]) + sum(len(m["content"]) for m in p["messages"]) <= chat.config.LOCAL_PROMPT_CHARS
+    assert p["messages"][-1]["content"].endswith(q) and p["messages"][0]["role"] == "user"

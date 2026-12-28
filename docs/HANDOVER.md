@@ -172,12 +172,39 @@ ink tile. The Dexterity company marks are not used as the app icon.
 | Scanned textbook (445 pages) | Prose found and read in column order; exhibit dimensions only partly read | Same kind of local script, keyword search only, no model |
 | Private starter pack | Wrong key rejected, right key downloads and indexes | Against a local stand-in for the GitHub API, not against GitHub itself |
 
-### Interface cost (28 Dec 2026)
+### Interface: look and cost (28 Dec 2026)
 
-Measured in headless Edge without a graphics card, all browser processes, percent of one core. Before: 37 % while an answer
-was worked out (endless animations, 60 redraws a second). After: 1 to 3 %. Rules that keep it so: no `infinite` animation in
-`web/app.css`; progress is redrawn once a second by the clock; `put()` redraws only what changed; polling stops while the
-window is hidden. The installed Rust app (24 Nov build) uses 97 MB of its own memory with its window open: 19 MB Rust, 78 MB WebView2.
+The rich parts are pictures, not live 3D: `design/scene.py` (Blender) renders them on GitHub through `.github/workflows/artwork.yml`,
+each as a dry and a filled version; the page uncovers the filled one along the line (`RUN` in `web/app.js` holds the line's path,
+taken from the render's `.json`; replace it when the scene changes). The nameplate (value read from a table), the HOLD tag (draft
+held back) and the plain card (not covered) must stay easy to tell apart: they say how far an answer may be trusted.
+
+Measured in headless Edge without a graphics card, all browser processes, percent of one core while an answer is worked out:
+15 to 37 % for the page before 28 Dec (endless animations), about 4 % now. Rules that keep it so: no `infinite` animation in
+`web/app.css`; progress is updated once a second by the clock; `put()` redraws only what changed; polling stops while the window
+is hidden. The installed Rust app (24 Nov build) used 97 MB of its own memory with its window open: 19 MB Rust, 78 MB WebView2.
+The window opens straight on the page (no splash first); `ask.log` records when the window opened and when the page was ready.
+
+### The model's memory (28 Dec 2026)
+
+Owner's rule: under 1 GB. Peak of the runner on a GitHub Linux runner, 68 test questions, two threads:
+
+| Model | Peak MB | Right | Wrong shown |
+|---|---|---|---|
+| Qwen2.5 1.5B Q4_K_M, context 8192 (before) | 1397 | 64 | 0 |
+| **Qwen2.5 1.5B IQ4_XS, context 3072, 8-bit conversation memory (now)** | 1004 | 66 | 0 |
+| the same, word table at 4 bits (own file, must be hosted) | 947 | 65 | 0 |
+| Qwen2.5 1.5B Q3_K_M, word table at 4 bits (own file) | 879 | 64 | 0 |
+| Qwen2.5 1.5B IQ3_M, word table at 4 bits (own file) | 833 | 60 | 0 |
+| Llama 3.2 1B Q4_K_M | 933 | 57 | 0 |
+| LFM2.5 1.2B Q4_K_M | 796 | 55 | 2 |
+| Gemma 3 1B Q4_K_M | 938 | 51 | 5 |
+| Granite 4.0 H 1B Q4_K_M | 1355 | 62 | 2 |
+| Qwen2.5 0.5B Q8 | 767 | 49 | 4 |
+| Qwen3.5 0.8B Q4_K_M | 761 | 37 | 1 |
+
+The scores move by one or two questions between runs. Only 137 MB is the runner's own; the rest is the model file, mapped, which
+Windows can take back. `LOCAL_PROMPT_CHARS` keeps every prompt inside the smaller context; the longest real one was about 1300 tokens.
 
 ## What has NOT been proven
 
@@ -198,7 +225,7 @@ These are the reasons this handover exists. Each one needs a machine that can do
 - **Wrong column (now checked: `wrong_column_numbers`, `table_fit`).** The matcher used to pick rows, not columns. On the real pipe guide the model twice took the value from the wrong column (stainless instead of carbon steel; the wrong material in a sideways table) and nothing flagged it. Next deterministic step: when the question names exactly one column header ("carbon steel", "-29 C"), say "Value that answers the question" for that column only, as is already done for temperature-range headers.
 - **Page view blocked while a big PDF is read (fixed in this change).** Indexing held the PyMuPDF lock for a whole document, so every citation page image in the app hung for the 45 minutes the scanned book takes. `parse_pdf` now lets go of the lock between pages; on the real PC a page image now comes back in 0.6 s while the book is being read.
 - **GPU check leaves no reason.** On the GT 710 the GPU test fails (`ErrorDeviceLost`) and `settings.json` records `gpu_s: null` with no note, so nobody can tell later why the CPU was chosen.
-- **Data folders follow `%LOCALAPPDATA%`.** Both programs keep the model (1.1 GB), index and page cache under the user's profile on C:. They can be moved only with environment variables (`DATA_DIR`, `LIBRARY_DIR` for the Library, `DEXMENTOR_HOME` for the engineer app); the installers do not ask.
+- **Data folders follow `%LOCALAPPDATA%`.** Both programs keep the model (0.9 GB), index and page cache under the user's profile on C:. They can be moved only with environment variables (`DATA_DIR`, `LIBRARY_DIR` for the Library, `DEXMENTOR_HOME` for the engineer app); the installers do not ask.
 - **Admin PIN also applies on the server PC.** Once a PIN is set, changes made on the server PC itself need it too (the comment in `server/config.py` says the server PC is always allowed).
 - **Drawings.** Hand-lettered drawings are not read. Only the page image helps the engineer.
 - **One eval miss.** Tanglish question "4 inch pipe with valve": the PC model answers 4.3 and does not apply the 25 percent reduction.

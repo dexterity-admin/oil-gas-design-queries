@@ -30,6 +30,7 @@ jobs:
         run: |
           python eval/make_corpus.py evallib --traps
           BIN=$(realpath "$(find rt -name llama-server -type f | head -1)"); chmod +x "$BIN"
-          LD_LIBRARY_PATH=$(dirname "$BIN") "$BIN" -m model.gguf -c 8192 --port 8719 -t "$(nproc)" -np 1 -cram 0 > llama.log 2>&1 &
+          CTX=$(python -c "import json; print(json.load(open('desktop/models.json'))['model']['context'])")
+          LD_LIBRARY_PATH=$(dirname "$BIN") "$BIN" -m model.gguf -c "$CTX" --port 8719 -t "$(nproc)" -b 256 -ub 256 --no-repack -np 1 -cram 0 -fa on -ctk q8_0 -ctv q8_0 > llama.log 2>&1 &
           for i in $(seq 120); do curl -sf http://127.0.0.1:8719/health > /dev/null && break; sleep 1; done
           python eval/run_eval.py http://127.0.0.1:8719 shipped-model

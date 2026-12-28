@@ -234,6 +234,9 @@ def prepare(messages, style="english", query=None, stage=None, local=True, answe
     two_step = local and style == "tanglish"
     system, msgs, block = answer_request(question, short_prior, chunks, "simple" if two_step else style,
                                          LOCAL_SYSTEM if local else None, query, said, lean=local)
+    # The PC model runs with a small working memory: older turns go first, the sources and the question stay whole.
+    while local and len(msgs) > 1 and len(system) + sum(len(m["content"]) for m in msgs) > config.LOCAL_PROMPT_CHARS:
+        msgs = msgs[2:] if msgs[0]["role"] == "user" and len(msgs) > 2 else msgs[1:]
     return {"query": query, "sources": sources, "system": system, "messages": msgs, "max_tokens": 700,
             "message": "" if chunks else NOT_FOUND, "tanglish_step": two_step, "evidence": evidence,
             "grounding": block + "\n" + question}
