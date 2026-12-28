@@ -218,7 +218,7 @@ def prepare(messages, style="english", query=None, stage=None, local=True, answe
     clash = grounding.other_dimension(query, chunks) if local else None
     if local and (gap or clash):  # a small model picks the nearest row even when told there is none
         why = ("the table goes by another measurement, not by \u201c%s\u201d" % clash if clash else
-               "the table about this has no row for the %s you asked about" % gap)
+               "the table about this has no entry for the %s you asked about" % gap)
         return {"query": query, "sources": sources, "skip_model": True, "grounding": "",
                 "message": "The documents do not cover this: %s. Open the sources above to check." % why}
     cell = grounding.direct_value(question, chunks) if direct and known and chunks else None

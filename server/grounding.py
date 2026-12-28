@@ -232,6 +232,16 @@ def table_text(md, question, max_other=12):
     asked = {head[i] for i in keys for r in body if _cell_match(r[i], head[i], qtokens, qnums) in (2, None)}
     out_of_range = [h for h in asked if not any(_cell_match(r[keys_i], h, qtokens, qnums) == 2
                                                  for r in body for keys_i in [head.index(h)])]
+    # The same for columns headed by a range ("Up to 200 C", "201 to 400 C"): 450 C is in none of them.
+    spans = []
+    for i, h in enumerate(head):
+        m = None if i in keys else re.match(r"(.*?\d)\s*([a-zA-Z°]{1,3})?\s*(?:\(.*\))?\s*$", h)
+        test = _range(m.group(1))[0] if m and m.group(2) else None
+        if test:
+            spans.append((h, test, _unit(m.group(2))))
+    given = [v for v, us in qnums if us & {u for _, _, u in spans}]
+    if len(spans) >= 2 and given and not any(test(v) for v in given for _, test, _ in spans):
+        out_of_range.append("%g %s" % (given[0], spans[0][2].upper()))
     values, out = [], []
     if len(hits) == 1 and not out_of_range:
         hit = hits[0]

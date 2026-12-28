@@ -219,3 +219,9 @@ def test_the_thing_asked_for_must_be_in_the_library():
 
 def test_a_size_between_two_rows_is_not_guessed():
     assert chat._lean_block([RULES, SPAN], "Maximum support span for 3 inch pipe?")[2]
+
+
+def test_a_temperature_beyond_the_last_column_is_not_answered():
+    wool = chunk(table(("Pipe size (inch)", "Up to 200 C (mm)", "201 to 400 C (mm)"), ("Up to 2", "40", "60"), ("3 to 8", "50", "80")), "INSULATION THICKNESS")
+    assert chat._lean_block([wool], "Mineral wool thickness for a 6 inch pipe at 450 C?")[2] == "450 C"
+    assert not chat._lean_block([wool], "Mineral wool thickness for a 6 inch pipe at 300 C?")[2]
