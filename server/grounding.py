@@ -545,10 +545,15 @@ def _answer_body(answer):
     return re.sub(r"(?m)^\s*\d+[.)]\s", " ", re.sub(r"\[\d{1,2}(?:\s*,\s*\d{1,2})*\]", " ", answer))
 
 
+def _codes(text):
+    """Standards and grades by name, the metric M aside: "a106" asks for the "ASTM A106M" column."""
+    return {re.sub(r"(?<=\d)m$", "", c.lower()) for c in _CODE.findall(text.upper())}
+
+
 def wrong_column_numbers(answer, source_text, question):
     """Numbers that stand only in a column (or table) which fits the question less well than a competing one:
     the stainless tolerance given for carbon steel, the diameter tolerance given for wall thickness."""
-    asked, spots, prose = _content(question), [], []
+    asked, spots, prose = _content(question) | _codes(question), [], []
     for b in _source_blocks(source_text):
         head, _, rest = b.partition("\n")
         cells = _cells(rest)
@@ -558,13 +563,19 @@ def wrong_column_numbers(answer, source_text, question):
         for h, v in cells:
             nums = {abs(x) for x, _, _ in _numbers(_frac(v))} | {c.lower() for c in _CODE.findall(v)}
             if nums:
-                spots.append((head, _content(_title(head)), h, _content(h), nums))
+                spots.append((head, _content(_title(head)), h, _content(h) | _codes(h), nums))
     free = {abs(v) for v, _, _ in _numbers(_frac(question + "\n" + "\n".join(prose)))}
     if "ARITHMETIC HELP" in source_text:
         free |= {abs(v) for v, _, _ in _numbers(source_text.split("ARITHMETIC HELP", 1)[1])}
     free |= {c.lower() for c in _CODE.findall(question + "\n" + "\n".join(prose))}
     fit = lambda s: _fit(asked, s[1] | s[3])
     bad, body = [], _answer_body(answer)
+    # The text excuses a value only in the same unit: "1 mm per meter" says nothing about a tolerance of 1 %.
+    said, mine = {}, {abs(v) for v, _, _ in _numbers(_frac(question))}
+    for v, u in _measured("\n".join(prose)):
+        said.setdefault(v, set()).add(u)
+    free -= {v for v, u in _measured(body) if u and v not in mine and u not in said.get(v, set())
+             and any(v in s[4] for s in spots)}
     for v, raw in [(abs(v), raw) for v, _, raw in _numbers(_frac(body))] + [(c.lower(), c) for c in _CODE.findall(body)]:
         own = [s for s in spots if v in s[4]]
         if not own or v in free or raw in bad:
@@ -628,13 +639,17 @@ def _measure(word):
     return u if u in _MEASURES and w != "in" else ""  # "in" is far more often the word than the unit
 
 
+def _measured(text):
+    """[(value, unit)] for every number with a word or sign after it; the unit is "" when that is not a unit."""
+    return [(abs(_num(m.group(1))), _measure(m.group(2))) for m in
+            re.finditer(r"(?<![\w.])(\d+(?:\.\d+)?)\s*-?\s*(?:degrees\s+)?([a-zA-Z%°\"µ]+)", _frac(text))]
+
+
 def wrong_units(answer, source_text):
     """Values given in another unit than the document's: 3.225 inches where the table is in metres."""
     known = {}
-    after = lambda t: [(abs(_num(m.group(1))), _measure(m.group(2))) for m in
-                       re.finditer(r"(?<![\w.])(\d+(?:\.\d+)?)\s*-?\s*(?:degrees\s+)?([a-zA-Z%°\"µ]+)", _frac(t))]
     for b in _source_blocks(source_text):
-        for v, u in after(b.partition("\n")[2]):
+        for v, u in _measured(b.partition("\n")[2]):
             if u:
                 known.setdefault(v, set()).add(u)
         for h, cell in _cells(b):
@@ -644,7 +659,7 @@ def wrong_units(answer, source_text):
     for _, value, base, _ in rules(source_text, ""):
         known.setdefault(value, set()).update(known.get(base, set()))
     out = []
-    for v, u in after(_answer_body(answer)):
+    for v, u in _measured(_answer_body(answer)):
         units = known.get(v) or next((us for k, us in known.items() if abs(k - v) < 0.006 and v != int(v)), set())
         if u and units and u not in units:
             out.append("%g %s" % (v, u))

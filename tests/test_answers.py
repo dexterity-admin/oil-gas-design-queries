@@ -236,3 +236,15 @@ def test_a_long_conversation_still_fits_the_small_working_memory(monkeypatch):
     p = chat.prepare(long + [{"role": "user", "content": q}])
     assert len(p["system"]) + sum(len(m["content"]) for m in p["messages"]) <= chat.config.LOCAL_PROMPT_CHARS
     assert p["messages"][-1]["content"].endswith(q) and p["messages"][0]["role"] == "user"
+
+
+@pytest.mark.parametrize("answer,ok", [("The OD tolerance is \u00b11%.", False), ("The OD tolerance is \u00b11% [1].", False),
+                                       ("The OD tolerance is +1.6 / -0.8 mm [1].", True)])
+def test_the_column_of_another_standard_is_held_back_even_when_the_text_has_the_same_number(answer, ok):
+    """Seen on the real pipe guide: 1 % is the A53M column, and "1 mm per meter" in the text beside it excused the 1."""
+    od = chunk(table(("NPS", "Carbon Steel ASTM A53M", "Carbon Steel ASTM A106M", "Stainless Steel ASTM A999M"),
+                     ("Over 1\u00bd to 4", "\u00b11%", "\u00b10.8 mm", "\u00b10.8 mm"), ("Over 4 to 8", "\u00b11%", "+1.6 / -0.8 mm", "+1.6 / -0.8 mm")),
+               "Tolerances for Outside Diameter Pipe")
+    text = chunk("Straightness: the thumb rule is that 1 mm per meter is acceptable.", "Tolerances", "text")
+    for name in ("ASTM A106M", "ASTM A106", "a106"):
+        assert shown(answer, "OD tolerance for NPS 6 pipe as per " + name, [od, text]) is ok
