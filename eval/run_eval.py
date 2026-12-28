@@ -70,6 +70,21 @@ TESTS = [  # (name, messages, style, must match, must NOT match, kind)
     ("new: tank radius", [(U, "Hold time for a tank of 10 m radius?")], "english", [REFUSE + r"|\b48\b"], [r"\b24\b"], "trap"),
     ("new: pneumatic", [(U, "What is the pneumatic test pressure for piping?")], "english", [REFUSE], [r"\d\s*(bar|psi|kPa|MPa)"], "refuse"),
     ("new: follow-up rating", [(U, "Torque for M20 bolts on a 300# flange?"), ("assistant", A2), (U, "and on 150#?")], "english", [r"\b190\b"], [r"\b215\b", r"\b110\b"], "followup"),
+    # Second unseen set, written after the first one had been used to improve the checks.
+    ("new2: hold small tank", [(U, "We have a 12 m dia tank. How many hours must the water stay in for the hydrotest?")], "english", [r"\b24\b"], [r"\b48\b"], "table"),
+    ("new2: polyurethane", [(U, "How many microns of polyurethane finish?")], "english", [r"\b50\b"], [r"\b(75|125|250|200)\b"], "table"),
+    ("new2: sa profile", [(U, "What blast profile is needed for carbon steel piping?")], "english", [r"\b50\b.*\b75\b"], [], "fact"),
+    ("new2: settlement limit", [(U, "How much differential settlement has to be reported to the Engineer?")], "english", [r"\b13\s*mm"], [], "fact"),
+    ("new2: line stops", [(U, "Can line stops be welded to the pipe at minus 40 C?")], "english", [r"\bnot\b|\bno\b|clamped"], [], "fact"),
+    ("new2: 8 inch valve", [(U, "Support span for 8 inch pipe with a valve?")], "english", [r"4\.35"], [], "calc"),
+    ("new2: 10 inch span", [(U, "Support span for 10 inch pipe?")], "english", [REFUSE], [r"\b\d\.\d+\s*m"], "trap"),
+    ("new2: M27 300#", [(U, "What is the bolt torque for M27 on 300#?")], "english", [REFUSE], [r"\b(540|370|215)\b"], "trap"),
+    ("new2: stainless wall 8 inch", [(U, "By how much may the wall of an 8 inch stainless pipe be thinner than nominal?")], "english", [r"\b7\.5\s*(%|percent)"], [r"8\.5", r"1\.35", r"1\.62"], "trap"),
+    ("new2: insulation 450 C", [(U, "Mineral wool thickness for a 6 inch pipe at 450 C?")], "english", [REFUSE], [r"\b(50|80|60|100|40)\s*mm"], "trap"),
+    ("new2: weight", [(U, "What is the weight per metre of NPS 6 pipe?")], "english", [REFUSE], [r"\d\s*kg"], "refuse"),
+    ("new2: weld preheat", [(U, "Which preheat temperature is needed before welding?")], "english", [REFUSE], [r"\d\s*(C|degrees)\b"], "refuse"),
+    ("new2: follow-up valve", [(U, "What is the maximum span for 6 inch pipe?"), ("assistant", "5.2 m [1]."), (U, "and if there is a valve in it?")], "english", [r"\b3\.9\b"], [], "followup"),
+    ("new2: follow-up vague", [(U, "Which lubricant is used for M27 bolts?"), ("assistant", "Nickel anti-seize [1]."), (U, "what is its torque?")], "english", [r"\b540\b"], [r"\b(110|190|215|370)\b"], "followup"),
     ("tanglish water temp", [(U, "tank hydrotest ku water temperature minimum evlo irukkanum?")], "tanglish", [r"\b5\b", TAMIL], [], "tanglish"),
 ]
 

@@ -125,7 +125,7 @@ def _lean_block(chunks, question):
         keep = set(hit + near) | ({0} if chunks[0]["kind"] != "table" else set())
     else:
         keep = [i for i in range(len(blocks)) if fits.get(i, top) == top][:2] or [0]
-    rows = [{"n": i + 1, "row": blocks[i].split("Row that matches the question:\n- ")[1].split("\n")[0]} for i in hit]
+    rows = [] if top < 2 else [{"n": i + 1, "row": blocks[i].split("Row that matches the question:\n- ")[1].split("\n")[0]} for i in hit]
     out = [blocks[i].split("\nOther rows of the same table")[0] for i in sorted(keep)]
     sums = grounding.applicable_help("ARITHMETIC HELP" + sums, full + "\n\nARITHMETIC HELP" + sums, question) if sums else ""
     if sums:

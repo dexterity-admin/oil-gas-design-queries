@@ -105,7 +105,7 @@ def _query_numbers(q):
             v += 1e-6
         elif re.search(_LT + r"\s*$", before):
             v -= 1e-6
-        nxt = re.match(r"\s*([a-zA-Z#°%\"µ]+)", q[m.end():])
+        nxt = re.match(r"\s*-?\s*([a-zA-Z#°%\"µ]+)", q[m.end():])  # "4 inch", "4-inch"
         prev = re.search(r"([a-zA-Z#]+)\s*$", before)
         units = {_unit(nxt.group(1))} if nxt else set()
         if prev:
@@ -333,6 +333,10 @@ def not_covered(question, missing):
     by code is a hard stop, so a doubtful case is left to the model instead."""
     if any(" " in m for m in missing):
         return True
+    # "Which gasket type ...", "What valve ...": the very thing asked for is mentioned nowhere.
+    thing = re.search(r"\b(?:which|what)\s+(?:type\s+of\s+|kind\s+of\s+|grade\s+of\s+)?([a-z][a-z-]{2,})", question.lower())
+    if thing and thing.group(1) in missing:
+        return True
     words = re.findall(r"[a-z][a-z-]{2,}", question.lower())
     # "design pressure of a pig launcher": a quantity is asked for a two-word thing the library never names.
     if any(w in _QUANTITY for w in words) and any(a in missing and b in missing for a, b in zip(words, words[1:])):
@@ -367,14 +371,16 @@ def unverified_numbers(answer, source_text):
     body = re.sub(r"\[\d{1,2}(?:\s*,\s*\d{1,2})*\]", " ", answer)          # citations
     body = re.sub(r"(?m)^\s*\d+[.)]\s", " ", body)                           # list numbering
     known = [v for v, _, _ in _numbers(source_text)]
+    worked_out = [_num(x) for x in re.findall(r"(?m)^- Rule .* = (%s)$" % NUM, source_text)]
     # "reduce by 25 percent" legitimately brings 0.75 and 75 into a shown calculation.
     for pct in re.findall(r"(%s)\s*(?:percent|%%)" % NUM, source_text):
         known += [float(pct) / 100, 1 - float(pct) / 100, 1 + float(pct) / 100, 100 - float(pct), 100 + float(pct)]
     bad = []
     for v, decimals, raw in _numbers(body):
         exact = any(abs(k - v) < 1e-9 for k in known)
-        # A value may be rounded for display (3.225 -> 3.23), but never rounded away to a whole number.
-        rounded = decimals >= 1 and any(abs(round(k, decimals) - v) < 1e-9 for k in known)
+        # Only a calculated value may be rounded for display (3.225 -> 3.23), never to a whole number. A value printed
+        # in a document is copied as it stands: a tolerance of 0.41 is not 0.4.
+        rounded = decimals >= 1 and any(abs(round(k, decimals) - v) < 1e-9 for k in worked_out)
         if not exact and not rounded and raw not in bad:
             bad.append(raw)
     return bad
@@ -499,7 +505,7 @@ def _cells(block):
             for cell in ln[2:].split("; ") if ": " in cell]
 
 
-_KINDS = {_word(w) for w in (_QUANTITY | _SIDES) - {"size", "grade", "rating"}} | {"od", "id", "wt"}
+_KINDS = {_word(w) for w in (_QUANTITY | _SIDES) - {"size", "grade", "rating", "spacing"}} | {"od", "id", "wt"}
 
 
 def _fit(asked, words):
@@ -751,7 +757,9 @@ def followup(question, before):
 
 def stands_alone(question):
     """True when a question asked later in a chat needs nothing from the questions before it."""
-    words = re.findall(r"[a-z][a-z-]+", question.lower())
+    # "a pipe that has a valve" points at nothing earlier; "is that the maximum?" does.
+    low = re.sub(r"\b(?!is|was|does|about|for|why|if)([a-z]+) that (?=(?:has|have|is|are|was|runs?|goes|carr|contains?|needs?|operat)\w*)", r"\1 ", question.lower())
+    words = re.findall(r"[a-z][a-z-]+", low)
     if not words or set(words) & _LEANS or words[0] in ("and", "or", "but", "so", "for"):
         return False
     return len(_strict_words(question)) + len(_ITEM.findall(question)) >= 4

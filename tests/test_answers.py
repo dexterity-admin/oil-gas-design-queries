@@ -189,3 +189,33 @@ def test_units_must_be_the_documents():
     assert not shown("The torque is 215 mm [1].", "Torque for M20 bolts on a 300# flange?", [BOLT]) 
     assert not shown("The OD is 114 inches [1].", "Outside diameter of NPS 4 pipe with paint?", [OD])
     assert shown("The OD is 114 mm for NPS 4, that is 4 inch pipe [1].", "Outside diameter of NPS 4 pipe with paint?", [OD])
+
+
+def test_a_full_question_later_in_a_chat_needs_no_rewriting():
+    assert g.stands_alone("What span should I use for a 4 inch pipe that has a valve in the span?")
+    assert not g.stands_alone("Is that the maximum span for a 6 inch pipe?")
+    assert not g.stands_alone("What lubricant should be used?")
+
+
+def test_the_table_that_answers_ranks_first():
+    q = "What span should I use for a 4-inch pipe that has a valve in the span?"
+    rows = chat._lean_block([RULES, SPAN, OD, WALL_TOL], q)[1]
+    assert [r["n"] for r in rows] == [2]
+
+
+def test_a_printed_value_is_not_rounded():
+    src = [chunk(table(("NPS", "Carbon steel"), ("1", "0.41 mm"), ("4", "0.82 mm")), "Tolerances for OD")]
+    q = "OD tolerance for NPS 1 carbon steel pipe with paint?"
+    assert shown("It is 0.41 mm [1].", q, src) and not shown("It is 0.4 mm [1].", q, src)
+
+
+def test_the_thing_asked_for_must_be_in_the_library():
+    texts = [BOLT["text"], SPAN["text"]]
+    for q in ("Which gasket type goes on a 300# flange?", "What type of gasket goes on a 300# flange?"):
+        assert g.not_covered(q, g.missing_terms(q, texts))
+    q = "Which lubricant goes on M20 bolts?"
+    assert not g.not_covered(q, g.missing_terms(q, texts))
+
+
+def test_a_size_between_two_rows_is_not_guessed():
+    assert chat._lean_block([RULES, SPAN], "Maximum support span for 3 inch pipe?")[2]

@@ -368,7 +368,8 @@ async function askLocal(bot, history) {
   const prep = await (await post('api/prepare', { messages: history, style, query, direct: true })).json();
   bot.evidence = prep.evidence || [];
   showSources(bot, prep.sources, prep.query);
-  if (prep.direct) { // one table cell answers it and every word of the question is accounted for: no model needed
+  if (prep.direct) { bot.evidence = []; // the answer itself quotes the row
+    // one table cell answers it and every word of the question is accounted for: no model needed
     trace(bot, 'Read straight from the table', 'hit'); bot.by = 'the document itself, no AI model'; bot.content = prep.message; bot.unverified = []; bot.otherRow = []; stage(bot, 'Write'); return;
   }
   if (!prep.sources.length || prep.skip_model) { trace(bot, 'The library does not cover this question', 'hit'); bot.none = true; bot.content = prep.message; stage(bot, 'Write'); closeRef(); return; }
