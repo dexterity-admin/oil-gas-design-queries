@@ -671,7 +671,7 @@ _ASKED_AS = {"wide": "width", "thick": "thickness", "heavy": "weight", "deep": "
 
 def _content(text, ignore=_COMMON - _SIDES):
     text = re.sub(r"(?i)\bhow (wide|thick|heavy|deep|tall)\b", lambda m: _ASKED_AS[m.group(1).lower()], text)
-    text = re.sub(r"(?i)\b(long|short)[ -]radius\b", lambda m: m.group(1) + "radius", text)
+    text = re.sub(r"(?i)\b(long|short)[ -]radius\b", lambda m: m.group(1) + "radius radius", text)
     return {_word(w) for w in re.findall(r"[a-z][a-z-]*[a-z]", re.sub(r"\bnon-", "un", _canon(text))) if w not in ignore}
 
 
@@ -1159,7 +1159,7 @@ def misused_rules(answer, source_text, question):
     return missed, wrongly
 
 
-_MEASURES = {"mm", "m", "cm", "inch", "ft", "h", "min", "sec", "nm", "c", "f", "%", "micron", "bar", "psi", "kg", "kn", "mpa", "kpa", "ppm", "volt", "rpm"}
+_MEASURES = {"mm", "m", "cm", "inch", "ft", "h", "min", "sec", "nm", "c", "f", "%", "micron", "bar", "psi", "kg", "kn", "mpa", "kpa", "ppm", "volt", "rpm", "times"}
 _MORE_UNITS = {"volts": "volt", "percent": "%", "seconds": "sec", "second": "sec", "s": "sec", "minutes": "min", "feet": "ft", "foot": "ft"}
 
 
@@ -1179,7 +1179,10 @@ def wrong_units(answer, source_text):
     """Values given in another unit than the document's: 3.225 inches where the table is in metres."""
     known = {}
     for b in _source_blocks(source_text):
-        for v, u in _measured(b.partition("\n")[2]):
+        # "40 to 75 microns": the 40 is in microns too
+        text = re.sub(r"(%s)(\s*(?:to|-|\u2013)\s*%s\s*([a-zA-Z%%\u00b0\u00b5]+))" % (NUM, NUM), lambda m: m.group(1) + " " + m.group(3) + m.group(2)
+                      if _measure(m.group(3)) and not _cells(b) else m.group(0), b.partition("\n")[2])
+        for v, u in _measured(text):
             if u:
                 known.setdefault(v, set()).add(u)
         for h, cell in _cells(b):

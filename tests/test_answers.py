@@ -629,3 +629,10 @@ PAINT = chunk(table(("Surface", "DFT (micron)"), ("Insulated", "150"), ("Non-ins
     ("It is 150 microns [1].", "DFT for uninsulated surface?", [PAINT], False)])
 def test_leftovers_of_the_last_review(answer, q, src, ok):
     assert shown(answer, q, src) is ok
+
+
+def test_both_ends_of_a_range_have_its_unit():
+    t = chunk("Coating shall not be applied when relative humidity is above 85 percent. Surface profile shall be 40 to 75 microns.", "Coating", "text")
+    assert not shown("It is 40 percent [1].", "Maximum relative humidity for coating?", [t])
+    assert shown("It is 85 percent [1].", "Maximum relative humidity for coating?", [t])
+    assert shown("It is 40 to 75 microns [1].", "What surface profile is required?", [t])
