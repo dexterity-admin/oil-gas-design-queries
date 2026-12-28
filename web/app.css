@@ -251,8 +251,8 @@ tr.hit td{background:linear-gradient(#fff0b3,#fff0b3) 0 0/100% 100% no-repeat;an
 /* ==== The plant room =========================================================================
    Light comes from the upper left on everything: scene, plate, tags, buttons. The rich parts are pictures rendered
    beforehand (design/scene.py) and still gradients, so depth costs nothing once painted. */
-:root{--hot:#f7a531;--hot2:#d97f10;--hot-ink:#241300;--room:radial-gradient(90% 70% at 72% 0,#134b54 0,#0b2b31 46%,#071a1d 100%);--floor:#071a1d;--steel1:#eef3f3;--steel2:#c2cecf;--steel3:#dfe7e7;--drop:0 1px 0 rgba(255,255,255,.05) inset,0 14px 30px -12px rgba(0,0,0,.65)}
-:root[data-theme="light"]{--room:radial-gradient(90% 70% at 72% 0,#fff 0,#e4f1f3 50%,#cfe3e7 100%);--floor:#cfe3e7;--steel1:#fff;--steel2:#d9e2e3;--steel3:#f1f5f5;--drop:0 1px 0 #fff inset,0 14px 28px -14px rgba(18,71,79,.42)}
+:root{--hot:#f7a531;--hot2:#d97f10;--hot-ink:#241300;--room:radial-gradient(90% 70% at 72% 0,#134b54 0,#0b2b31 46%,#071a1d 100%);--floor:#071a1d;--drop:0 1px 0 rgba(255,255,255,.05) inset,0 14px 30px -12px rgba(0,0,0,.65)}
+:root[data-theme="light"]{--room:radial-gradient(90% 70% at 72% 0,#fff 0,#e4f1f3 50%,#cfe3e7 100%);--floor:#cfe3e7;--drop:0 1px 0 #fff inset,0 14px 28px -14px rgba(18,71,79,.42)}
 #chatCol{background:var(--room)}
 #thread{background:none}
 header{background:linear-gradient(var(--raise),var(--panel));box-shadow:0 1px 0 rgba(255,255,255,.05) inset;position:relative;z-index:2}
@@ -265,13 +265,13 @@ header{background:linear-gradient(var(--raise),var(--panel));box-shadow:0 1px 0 
 :root[data-theme="light"] .inputWrap{box-shadow:0 18px 40px -18px rgba(18,71,79,.5)}
 .inputWrap:focus-within{border-color:var(--hot)}
 #send{width:46px;height:42px;border-radius:9px}
-.node{background:linear-gradient(145deg,var(--steel1),var(--steel2));color:#143f45;border:0;box-shadow:0 0 0 2px rgba(20,63,69,.35),0 3px 8px -2px rgba(0,0,0,.6)}
+.node{background:linear-gradient(var(--raise),var(--panel));color:var(--ink);border:1px solid var(--line);box-shadow:var(--drop)}
 .q{font-size:24px;line-height:1.25}
 
 /* home: the scene fills the room, the words stand in its clear corner, the shelf is in front */
 #thread:has(.hero){padding:0;overflow:hidden auto}
 .hero{position:relative;max-width:none;margin:0;min-height:100%;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}
-.scene{position:absolute;right:-4%;top:-3%;width:min(86%,1240px);aspect-ratio:1720/1180;pointer-events:none;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 24%);mask-image:linear-gradient(90deg,transparent 0,#000 24%)}
+.scene{position:absolute;right:1%;top:clamp(0px,3vh,40px);width:min(56%,760px,84vh);aspect-ratio:1720/1180;pointer-events:none;mask:linear-gradient(90deg,transparent,#000 24%,#000 93%,transparent) intersect,linear-gradient(#000 90%,transparent)}
 .scene img,.scene svg{position:absolute;inset:0;width:100%;height:100%;fill:initial;stroke:none}
 .scene path{fill:none;stroke:#fff;stroke-width:72;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:1 1}.scene rect{fill:#fff}
 .hero.in .scene path{animation:dx-draw 2.2s cubic-bezier(.45,.05,.3,1) .35s backwards}
@@ -295,44 +295,39 @@ header{background:linear-gradient(var(--raise),var(--panel));box-shadow:0 1px 0 
 .hero.in{animation:none}.hero.in .pitch{animation:dx-rise .6s var(--ease) both}.hero.in .shelf{animation:dx-rise .6s var(--ease) .18s both}
 
 /* progress: a rendered glass line; the liquid is the second picture, uncovered as far as the work has come */
-.pipe{max-width:720px;margin-top:2px}
-.pipe .glass{position:relative;aspect-ratio:1800/230;background:url(img/line-off.webp) 0 0/100% 100% no-repeat}
-.pipe .glass i{position:absolute;inset:0;background:url(img/line-on.webp) 0 0/100% 100% no-repeat;clip-path:inset(0 calc(100% - var(--p)*100%) 0 0);transition:clip-path .8s steps(6)}
-.pipe .steps{position:relative;height:20px;font:500 14px/1.3 var(--display);color:var(--mute)}
-.pipe .steps span{position:absolute;left:calc(var(--x)*100%);transform:translateX(-50%)}.pipe .steps .done{color:var(--ink)}.pipe .steps .now{color:var(--hot);font-weight:700}
-:root[data-theme="light"] .pipe .steps .now{color:#a85a00}
-.pipe .clock{display:flex;align-items:center;gap:10px;margin-top:10px;font-variant-numeric:tabular-nums}
-.pipe .clock b{font:700 22px/1 var(--display)}.pipe .clock small{font-size:13px;color:var(--mute)}
-.dial{width:46px;height:46px;stroke:none}.dial circle:first-child{fill:#f3f6f5;stroke:#8fa3a6;stroke-width:3}.dial .arc{fill:none;stroke:#143f45;stroke-width:1.2}.dial .ticks{fill:none;stroke:#143f45;stroke-width:1.4}
+.pipe{display:flex;align-items:center;gap:14px;margin-top:2px}
+.pipe .glass{flex:0 1 300px;min-width:0;position:relative;aspect-ratio:1800/155;background:url(img/line-off.webp) 0 66%/100% auto no-repeat}
+.pipe .glass i{position:absolute;inset:0;background:url(img/line-on.webp) 0 66%/100% auto no-repeat;clip-path:inset(0 calc(100% - var(--p)*100%) 0 0);transition:clip-path .8s steps(6)}
+.pipe .steps{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)} /* read aloud; the line below names the step */
+.pipe .clock{display:flex;align-items:center;gap:7px;flex:none;font-variant-numeric:tabular-nums}
+.pipe .clock b{font:700 16px/1 var(--display)}.pipe .clock small{font-size:13px;color:var(--mute)}
+.dial{width:26px;height:26px;stroke:none}.dial circle:first-child{fill:#f3f6f5;stroke:#8fa3a6;stroke-width:3}.dial .arc{fill:none;stroke:#143f45;stroke-width:1.2}.dial .ticks{fill:none;stroke:#143f45;stroke-width:1.4}
 .dial .hand{fill:#c9400f}.dial .hub{fill:#143f45}.dial g{transform-origin:24px 24px;transition:transform .5s steps(5)}
-.doing{color:var(--ink);opacity:.8;font-size:15px}
+.doing{color:var(--ink);opacity:.8;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-/* the answer: an equipment nameplate, brushed steel, screwed on at the corners */
-.card{box-shadow:var(--drop);border-radius:10px}
-.card.plate{--ink:#10343a;--mute:#46656a;--line:#9fb0b2;--amber:#0f5f6a;--amber-ink:#fff;--bg:#e3eaea;color:#10343a;border:0;padding:26px 34px 22px;
-  background:radial-gradient(circle at 14px 14px,#6d7f82 0 1.2px,#f7fafa 1.6px 4px,#7d8f92 4.6px 5.4px,transparent 6px),radial-gradient(circle at calc(100% - 14px) 14px,#6d7f82 0 1.2px,#f7fafa 1.6px 4px,#7d8f92 4.6px 5.4px,transparent 6px),
-  radial-gradient(circle at 14px calc(100% - 14px),#6d7f82 0 1.2px,#f7fafa 1.6px 4px,#7d8f92 4.6px 5.4px,transparent 6px),radial-gradient(circle at calc(100% - 14px) calc(100% - 14px),#6d7f82 0 1.2px,#f7fafa 1.6px 4px,#7d8f92 4.6px 5.4px,transparent 6px),
-  repeating-linear-gradient(90deg,rgba(255,255,255,.16) 0 1px,rgba(20,63,69,.025) 1px 3px,transparent 3px 5px),linear-gradient(168deg,var(--steel1) 0,var(--steel2) 48%,var(--steel3) 72%,var(--steel2) 100%);
-  box-shadow:0 1px 0 #fff inset,0 -2px 3px rgba(20,63,69,.28) inset,0 0 0 1px rgba(20,63,69,.35),0 22px 36px -16px rgba(0,0,0,.7)}
-:root[data-theme="light"] .card.plate{box-shadow:0 1px 0 #fff inset,0 -2px 3px rgba(20,63,69,.2) inset,0 0 0 1px rgba(20,63,69,.22),0 22px 34px -18px rgba(18,71,79,.6)}
-.plate p,.plate li{font-size:18px;line-height:1.55;text-shadow:0 1px 0 rgba(255,255,255,.65)}.plate b{color:#0b2a2f}
-.val{gap:0}.val span{font:500 16px/1.3 var(--display);color:#34565c}.val strong{font-size:76px;line-height:.98;letter-spacing:-.02em;color:#0d3036;text-shadow:0 1.5px 0 rgba(255,255,255,.85),0 -1px 0 rgba(0,0,0,.25)}.val strong.long{font-size:44px;line-height:1.1}
-/* fields stamped into the plate, one per column of the row that was used */
-.ev{display:flex;align-items:stretch;flex-wrap:wrap;gap:6px;width:100%;text-align:left;margin-top:12px;font-variant-numeric:tabular-nums}
-.ev .n{align-self:center;margin-right:4px;flex:none}
-.ev .f{padding:6px 12px 7px;border-radius:5px;border:1px solid var(--line);background:var(--panel);font-size:16px;font-weight:600;line-height:1.3;transition:border-color .15s}
-.ev .f small{display:block;font-size:12px;font-weight:400;color:var(--mute)}
-.ev .go{align-self:center;margin-left:auto;padding-left:8px;font-size:13.5px;color:var(--amber);text-decoration:underline;text-underline-offset:4px}.ev:hover .f{border-color:var(--amber)}
-.plate .ev{margin-top:16px}.plate .ev .f{background:rgba(255,255,255,.34);border-color:transparent;box-shadow:0 1px 3px rgba(16,52,58,.45) inset,0 1px 0 rgba(255,255,255,.8);font-size:18px;color:#0d3036}
-.card.plate.in{animation:dx-plate .55s cubic-bezier(.16,1,.3,1) both}
-@keyframes dx-plate{from{opacity:0;transform:perspective(900px) rotateX(-24deg) translateY(-18px)}}
-/* not certain: a lockout tag, not an answer */
-.card.hold{position:relative;border:0;padding:20px 24px 20px 74px;background:linear-gradient(#fff7e6,#ffe9bd);color:#3a2200;--ink:#3a2200;--mute:#6d4a12;--amber:#8a4b00;border-radius:12px 12px 12px 12px;overflow:hidden;font-size:16px}
-.card.hold:before{content:"";position:absolute;inset:0 auto 0 0;width:50px;background:radial-gradient(circle at 25px 25px,#071a1d 0 7px,#c9b48a 7.5px 10.5px,transparent 11px),repeating-linear-gradient(-45deg,#1d1400 0 12px,#f7a531 12px 24px)}
-.card.hold h3{font-size:19px;color:#3a2200;margin-bottom:6px}.card.hold h3 b{display:block;font:700 40px/1 var(--display);letter-spacing:.02em;text-transform:uppercase;color:#a32a00;margin-bottom:2px}
-.card.hold.in{animation:dx-swing .7s cubic-bezier(.2,.9,.3,1) both;transform-origin:25px 0}
-@keyframes dx-swing{0%{opacity:0;transform:rotate(-5deg) translateY(-14px)}45%{opacity:1;transform:rotate(1.6deg)}75%{transform:rotate(-.6deg)}100%{transform:none}}
-.card.none{background:linear-gradient(var(--raise),var(--panel));border:1px solid var(--line);box-shadow:var(--drop)}
+/* the answer: the same panel as every other part of the app. The value leads, what it was read for stands beside it on one line */
+.card{border-radius:10px}
+.card.plate,.card.plain,.card.none,.card.hold,.ev{background:linear-gradient(var(--raise),var(--panel));border:1px solid var(--line);box-shadow:var(--drop)}
+.card.plate,.card.plain,.card.none{padding:13px 18px}
+.plate p,.plate li{font-size:17px;line-height:1.5}
+.card.plate:has(.val){display:flex;align-items:center;flex-wrap:wrap;gap:8px 20px;padding:9px 16px 10px}
+.val{gap:0}.val span{font:500 13px/1.3 var(--display);color:var(--mute)}
+.val strong{font-size:42px;line-height:1;letter-spacing:-.01em;color:var(--ink)}.val strong.long{font-size:26px;line-height:1.15}
+/* the table row that was used: its columns side by side, divided like a table */
+.ev{display:flex;align-items:center;flex-wrap:wrap;gap:4px 0;width:100%;text-align:left;margin-top:10px;padding:8px 14px;border-radius:8px;font-variant-numeric:tabular-nums;transition:border-color .15s}
+.ev:hover{border-color:var(--hot)}
+.ev .n{margin-right:14px;flex:none}
+.ev .f{padding:0 14px;border-left:1px solid var(--line);font-size:16px;font-weight:600;line-height:1.3}
+.ev .f small{display:block;font-size:12.5px;font-weight:400;color:var(--mute)}
+.ev .go{margin-left:auto;padding-left:12px;font-size:13.5px;color:var(--amber);text-decoration:underline;text-underline-offset:4px}
+.plate .ev{flex:1;width:auto;min-width:min(100%,250px);margin:0;padding:0;background:none;border:0;box-shadow:none}.plate .ev .n{display:none}
+/* not certain: the same panel with a marked edge and a tag, so it reads as a warning and still belongs here */
+.card.hold{position:relative;overflow:hidden;display:grid;grid-template-columns:1fr auto;gap:3px 18px;align-items:center;padding:11px 16px 12px 24px;font-size:15px}
+.card.hold:before{content:"";position:absolute;inset:0 auto 0 0;width:7px;background:repeating-linear-gradient(-45deg,#1d1400 0 6px,var(--hot) 6px 12px)}
+.card.hold>*{grid-column:1;margin:0}.card.hold p{color:var(--ink);opacity:.85;line-height:1.45}
+.card.hold h3{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;font-size:17px;color:var(--ink)}
+.card.hold h3 b{padding:3px 8px 2px;border-radius:4px;background:var(--hot);color:var(--hot-ink);font:700 13px/1.2 var(--display);letter-spacing:.06em;text-transform:uppercase}
+.card.hold .cta{grid-column:2;grid-row:1/span 2}
 .okline{font-weight:600}
 .slip{background:linear-gradient(var(--raise),var(--panel));padding:9px 12px 9px 9px;border-radius:8px;transition:transform .2s var(--ease),border-color .15s}
 .slip:hover{transform:translateY(-2px);border-color:var(--hot)}.slip.on{border-color:var(--hot);background:linear-gradient(var(--raise),var(--panel));box-shadow:0 0 0 1px var(--hot)}
@@ -355,6 +350,6 @@ header{background:linear-gradient(var(--raise),var(--panel));box-shadow:0 1px 0 
 #register{background:var(--panel);border-radius:10px;border:1px solid var(--line);overflow:hidden;box-shadow:var(--drop)}#register tr:last-child td{border-bottom:0}
 #register tr th{border-top:0}#register td,#register th{padding:9px 10px}
 @media (max-width:1100px){.row4{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:860px){.scene{width:150%;right:-50%;top:0;opacity:.9;-webkit-mask-image:linear-gradient(#000 46%,transparent 66%);mask-image:linear-gradient(#000 46%,transparent 66%)}
-  .pitch{padding:calc(62vw + 12px) 18px 0}.hero h1{font-size:40px}.shelf{padding:18px}.row4{gap:10px}.sheetlet{grid-template-columns:44px 1fr;padding:8px;height:96px}.sheetlet b{font-size:13px;-webkit-line-clamp:3}.pg{width:44px;height:58px}
-  .card.plate{padding:24px 24px 18px}.val strong{font-size:60px}.q{font-size:20px}.ev .go{margin-left:0;flex-basis:100%;padding-left:0}}
+@media (max-width:860px){.scene{width:min(96%,440px);right:0;top:0}
+  .pitch{padding:min(68vw,310px) 18px 0}.hero h1{font-size:40px}.shelf{padding:18px}.row4{gap:10px}.sheetlet{grid-template-columns:44px 1fr;padding:8px;height:96px}.sheetlet b{font-size:13px;-webkit-line-clamp:3}.pg{width:44px;height:58px}
+  .q{font-size:20px}.card.hold{grid-template-columns:1fr}.card.hold .cta{grid-column:1;grid-row:auto;justify-self:start;margin-top:7px}}

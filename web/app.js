@@ -208,10 +208,10 @@ const clockText = (secs) => `<svg class="dial" viewBox="0 0 48 48"><circle cx="2
 const filled = (secs) => Math.min(.97, secs / (usual() + 1)).toFixed(2);
 // "NPS: 4; DN: 100; OD (mm): 114.3" drawn as what it is: a row of a table under its headings.
 const fields = (row) => row.split(/; (?=[^;:]+: )/).map((c) => { const k = c.indexOf(': '); return k < 0 ? ['', c] : [c.slice(0, k), c.slice(k + 2)]; });
-function rowHtml(e, i) {
-  return `<button class="ev" data-i="${i}" data-n="${e.n}" title="Open the page this row is on"><span class="n">${e.n}</span>${fields(e.row).map(([h, v]) => `<span class="f"><small>${esc(h)}</small>${esc(v)}</span>`).join('')}<span class="go">See the page</span></button>`;
+function rowHtml(e, i, skip) { // skip: the column already shown as the answer
+  return `<button class="ev" data-i="${i}" data-n="${e.n}" title="Open the page this row is on"><span class="n">${e.n}</span>${fields(e.row).filter(([h]) => !skip || h !== skip).map(([h, v]) => `<span class="f"><small>${esc(h)}</small>${esc(v)}</span>`).join('')}<span class="go">See the page</span></button>`;
 }
-// An answer read straight from one table cell: the value itself is stamped large on the plate.
+// An answer read straight from one table cell: the value itself leads the panel.
 function answerHtml(bot, text) {
   const m = bot.direct && /^(.+?): \*\*(.+?)\*\* \[(\d+)\]/.exec(text);
   return m ? `<div class="val"><span>${esc(m[1])}</span><strong${m[2].length > 9 ? ' class="long"' : ''}>${esc(m[2])}</strong></div>` : md(text);
@@ -253,7 +253,7 @@ function turnHtml(idx, qn) {
   if (live) a += pipeHtml(bot.stages, bot.stage, clockText(bot.secs || 0), bot.stage === 2 ? +filled(bot.secs || 0) : 0) + `<div class="doing" id="doing">${esc(bot.trace?.at(-1)?.t || '')}</div>`;
   else if (text) {
     const open = bot.held && (bot.evidence?.[0]?.n || bot.sources?.[0]?.n);
-    a += `<div class="card${bot.held ? ' hold' : bot.none ? ' none' : bot.choice ? ' plain' : ' plate'}${enter(bot.at)}" data-i="${i}">${bot.held ? '<h3><b>Hold</b>Not certain. Read the page.</h3>' : bot.none ? '<h3>Not in the library</h3>' : ''}${answerHtml(bot, shown)}${open ? `<button class="cta" data-i="${i}" data-n="${open}">Open the page</button>` : ''}${bot.direct && bot.evidence?.length ? rowHtml(bot.evidence[0], i) : ''}</div>`;
+    a += `<div class="card${bot.held ? ' hold' : bot.none ? ' none' : bot.choice ? ' plain' : ' plate'}${enter(bot.at)}" data-i="${i}">${bot.held ? '<h3><b>Hold</b>Not certain, so no value is given</h3>' : bot.none ? '<h3>Not in the library</h3>' : ''}${answerHtml(bot, bot.held ? shown.replace(/^I am not certain[^.]*\. |Please read the page:[^.]*\.$/g, '') : shown)}${open ? `<button class="cta" data-i="${i}" data-n="${open}">Open the page</button>` : ''}${bot.direct && bot.evidence?.length ? rowHtml(bot.evidence[0], i, shown.split(': **')[0]) : ''}</div>`;
   }
   if (text && !live && bot.unverified && !bot.cut) {
     const many = (l) => l.length > 1, these = (l) => (many(l) ? 'these values' : 'this value');

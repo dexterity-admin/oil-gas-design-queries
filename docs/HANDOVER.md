@@ -176,8 +176,8 @@ ink tile. The Dexterity company marks are not used as the app icon.
 
 The rich parts are pictures, not live 3D: `design/scene.py` (Blender) renders them on GitHub through `.github/workflows/artwork.yml`,
 each as a dry and a filled version; the page uncovers the filled one along the line (`RUN` in `web/app.js` holds the line's path,
-taken from the render's `.json`; replace it when the scene changes). The nameplate (value read from a table), the HOLD tag (draft
-held back) and the plain card (not covered) must stay easy to tell apart: they say how far an answer may be trusted.
+taken from the render's `.json`; replace it when the scene changes). Answers use one panel style like the rest of the app
+(owner: no element may stand out as a prop or cost much height). A held-back draft differs by its striped edge and HOLD tag.
 
 Measured in headless Edge without a graphics card, all browser processes, percent of one core while an answer is worked out:
 15 to 37 % for the page before 28 Dec (endless animations), about 4 % now. Rules that keep it so: no `infinite` animation in
