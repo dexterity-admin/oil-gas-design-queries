@@ -1,25 +1,34 @@
 name: Lite models
-# Test only: speed of the shipped model against the smaller ones, on the same machine. Not for merging.
+# Test only: the 68 safety questions of feat/fast-safe-answers on the models that are not shipped. Not for merging.
 on:
   push: {branches: ["claude/lite-models"]}
 permissions: {contents: read}
 jobs:
-  speed:
-    strategy: {fail-fast: false, matrix: {n: [1, 2]}}
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: current, ctx: 8192, args: "", url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"}
+          - {name: iq4xs, ctx: 3072, args: "-fa on -ctk q8_0 -ctv q8_0", url: "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-IQ4_XS.gguf"}
+    name: 68 questions, ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
+        with: {ref: feat/fast-safe-answers}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: git log --oneline -1 && pip install -q -r requirements.txt
       - env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           mkdir rt && gh release download b12606 -R ggml-org/llama.cpp -p '*bin-ubuntu-x64.*' -D rt
           cd rt && for f in *.zip; do [ -f "$f" ] && unzip -q "$f"; done; for f in *.tar.gz; do [ -f "$f" ] && tar xzf "$f"; done; cd ..
-          H=https://huggingface.co; B=$H/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct
-          curl -sSL --fail -o now.gguf $H/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf &
-          curl -sSL --fail -o iq4xs.gguf $B-IQ4_XS.gguf & curl -sSL --fail -o f16.gguf $B-f16.gguf & curl -sSL --fail -o im.dat $B.imatrix & wait
-          D=$(dirname "$(realpath "$(find rt -name llama-bench -type f | head -1)")"); export LD_LIBRARY_PATH=$D; chmod +x $D/llama-*
-          $D/llama-quantize --imatrix im.dat --token-embedding-type q4_K f16.gguf q3km-emb4.gguf Q3_K_M 4 | tail -1
-          lscpu | grep "Model name"
-          for r in 1 2; do for m in now iq4xs q3km-emb4; do
-            K="-fa 1 -ctk q8_0 -ctv q8_0"; [ $m = now ] && K=""
-            $D/llama-bench -m $m.gguf -t 2 -b 256 -ub 256 -p 512 -n 48 -r 3 $K -o jsonl 2>/dev/null | python3 -c "import sys,json; print('SPEED|$m|'+'|'.join('%s %.1f t/s' % ('read' if d['n_prompt'] else 'write', d['avg_ts']) for d in map(json.loads, sys.stdin)))"
-          done; done
+          curl -sSL --fail --retry 3 -o model.gguf "${{ matrix.url }}"
+      - env: {LIBRARY_DIR: "${{ github.workspace }}/evallib", DATA_DIR: "${{ github.workspace }}/evalkb", EVAL_MODE: local, EVAL_GATE: "1"}
+        run: |
+          python eval/make_corpus.py evallib --traps
+          BIN=$(realpath "$(find rt -name llama-server -type f | head -1)"); chmod +x "$BIN"
+          LD_LIBRARY_PATH=$(dirname "$BIN") "$BIN" -m model.gguf -c ${{ matrix.ctx }} --port 8719 -t "$(nproc)" -b 256 -ub 256 --no-repack -np 1 -cram 0 ${{ matrix.args }} > llama.log 2>&1 &
+          for i in $(seq 120); do curl -sf http://127.0.0.1:8719/health > /dev/null && break; sleep 1; done
+          python eval/run_eval.py http://127.0.0.1:8719 ${{ matrix.name }}
