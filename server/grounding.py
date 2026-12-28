@@ -17,7 +17,7 @@ _NUMBER = re.compile(r"(?<![\w.,])(?:-|minus\s+)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.
 _UNITS = {"in": "inch", "inches": "inch", '"': "inch", "nps": "inch", "°c": "c", "degc": "c", "deg": "c", "degrees": "c",
           "degree": "c", "celsius": "c", "metre": "m", "metres": "m", "meter": "m", "meters": "m", "millimetre": "mm",
           "millimetres": "mm", "millimeter": "mm", "millimeters": "mm", "hours": "h", "hour": "h", "hrs": "h", "hr": "h",
-          "lb": "#", "lbs": "#", "nb": "dn", "sch": "schedule", "microns": "micron", "µm": "micron"}
+          "lb": "#", "lbs": "#", "nb": "dn", "sch": "schedule", "microns": "micron", "µm": "micron", "barg": "bar", "bara": "bar", "psig": "psi", "psia": "psi"}
 _LE, _LT = r"(?:up\s*to|upto|≤|<=|=<|max(?:imum)?|not more than|not exceeding|to)", r"(?:<|below|under|less than|smaller than)"
 _GE, _GT = r"(?:≥|>=|=>|min(?:imum)?|not less than|at least|from)", r"(?:>|above|over|more than|greater than|exceeding|larger than)"
 
@@ -209,7 +209,7 @@ def _is_key(col, cells):
     (the torque, a "Required"/"Not required" verdict, a description) never select a row."""
     if col == 0:
         return True
-    filled = [c for c in cells if c]
+    filled = [c for c in cells if c and not re.fullmatch(r"(?i)all|any|-|\u2013|n/?a", c.strip())]
     if not filled:
         return False
     coded = sum(1 for c in filled if _range(c)[0] or (re.search(r"\d", c) and re.search(r"[A-Za-z#]", c) and len(c) <= 14))
@@ -238,7 +238,7 @@ def other_dimension(question, chunks):
     return None
 
 
-_ALIKE = [{"c", "f"}, {"mm", "m", "cm", "inch", "ft"}, {"bar", "psi", "mpa"}, {"h", "min", "sec"}]
+_ALIKE = [{"c", "f"}, {"mm", "m", "cm", "inch", "ft"}, {"bar", "psi", "mpa", "kpa"}, {"h", "min", "sec"}]
 
 
 def _column_measures(label, cells):
@@ -361,8 +361,14 @@ def table_text(md, question, max_other=12):
     """A table as labelled rows, with the row (and value) that fits the question put first.
     Returns (text, numeric values of the matched row)."""
     rows = _upright(_rows(md))
-    if len(rows) < 3 or not all(rows[0]) or len(set(rows[0])) != len(rows[0]):
+    if len(rows) < 3:
         return md, []
+    if not all(rows[0]) or len(set(rows[0])) != len(rows[0]):
+        names = []
+        for i, h in enumerate(rows[0], 1):
+            h = h or "Column %d" % i
+            names.append(h if h not in names else "%s (column %d)" % (h, i))
+        rows = [names] + rows[1:]
     head, body = rows[0], fill_down(rows[2:])
     question = _frac(question)
     qtokens, qnums = _tokens(question), _query_numbers(question)
@@ -738,7 +744,7 @@ def wrong_column_numbers(answer, source_text, question):
             continue
         best = max(map(fit, own))
         for o in spots:
-            if fit(o) <= best or (o[5] and o[0] != own[0][0]):  # the size column of another table is not a rival
+            if fit(o) <= best or o[5]:  # the column a row is chosen by (the pipe size) is not a rival
                 continue
             # Columns compete when they hold the same kind of thing: "hold time" does not compete with "settlement points".
             if any((s[3] & o[3]) if s[0] == o[0] else ((s[1] | s[3]) & (o[1] | o[3])) for s in own):
@@ -813,11 +819,16 @@ def two_documents(answer, source_text, question):
         if "Row that matches the question:\n- " in b:
             head = b.split("\n", 1)[0]
             row = _cells(b.split("Row that matches the question:\n", 1)[1].split("\n", 1)[0])
-            seen.append((head, frozenset(_content(_title(head))), {name(h): {abs(v) for v, _, _ in _numbers(_frac(c))} for h, c in row}))
+            seen.append((head, frozenset(_content(re.sub(r"(?i)\(?\bcont(?:inued|d|\.)?\)?", " ", _title(head)))), {name(h): {abs(v) for v, _, _ in _numbers(_frac(c))} for h, c in row}))
     for i, (head, title, one) in enumerate(seen):
         for head2, title2, two in seen[i + 1:]:
             own, own2 = _content(head) - _content(head2), _content(head2) - _content(head)
-            if title != title2 or _content(question) & (own ^ own2):
+            named = [bool(_content(question) & own), bool(_content(question) & own2)]
+            if title == title2 and named[0] != named[1]:
+                right, wrong = (one, two) if named[0] else (two, one)
+                for h in set(one) & set(two):
+                    bad += [said[v] for v in wrong[h] - right[h] if v in said and said[v] not in bad and v not in _asked_numbers(question)]
+            if title != title2 or any(named):
                 continue  # other tables, or the question names one of the documents (the GRP standard)
             for h in set(one) & set(two):
                 both = one[h] | two[h]
@@ -826,12 +837,130 @@ def two_documents(answer, source_text, question):
     return bad
 
 
+def _plain(header):
+    """The words of a header without its units: "Bend radius (mm)" -> bend, radius."""
+    return {w for w in _content(re.sub(r"\(.*?\)", " ", header)) | (_content(header) & _KINDS) if w not in _MEASURES and w not in ("column", "deg")} | _codes(header)
+
+
+def _columns(row, question, asked):
+    """{column: how well it fits what is asked}, for the columns of a row that hold a value and did not choose the row.
+    A header that covers a number of the question ("Stress at 200 C", "80" under schedule) counts most."""
+    words, tokens_, nums = _content(question) | _codes(question), _tokens(_frac(question)), _query_numbers(_frac(question))
+    heads = {h: {q for q in asked if _covers(h, q)} for h, _ in row}
+    out = {}
+    for h, c in row:
+        if not re.search(r"\d", c) or _cell_match(c, h, tokens_, nums):
+            continue
+        out[h] = _fit(words, _plain(h)) + 5 * bool(heads[h]) + 5 * bool(_sides(h) & _sides(question))
+    return out
+
+
+def _covers(cell, v):
+    if re.fullmatch(r"(?i)all|any", cell.strip()) or any(abs(_num(x) - v) < 1e-9 for x in re.findall(NUM, _frac(cell))):
+        return True
+    inner = re.sub(r"\s*\(.*?\)\s*$", "", cell)
+    test = _range(cell)[0] or _range(re.split(r"\s+[-\u2013\u2014]\s+(?=\D)|,\s", cell)[0])[0] or _range(inner)[0]
+    return bool(test) and (test(v) or bool(re.search(r"(?:^|\s)(?:-|minus )\d", signs(cell))) and test(-v))
+
+
+def mixed_up(answer, source_text, question):
+    """Two sizes asked for in one question: which value belongs to which cannot be checked from the numbers alone,
+    so every value must stand nearer to its own size than to the other."""
+    items = list(dict.fromkeys(m.group(0).strip().lower() for m in _ITEM.finditer(signs(question))))
+    pairs = [(a, b) for i, a in enumerate(items) for b in items[i + 1:] if _shape(a) == _shape(b)]
+    if not pairs or re.search(r"(?i)\bbetween\b", question):
+        return []
+    body, bad = _frac(_answer_body(answer)).lower(), []
+    key = lambda item: (_frac(item).lower(), [abs(_num(x)) for x in re.findall(NUM, _frac(item))])
+    rows = [r for b in _source_blocks(source_text) for r in (_cells(ln) for ln in b.splitlines() if ln.startswith("- ")) if r]
+    owns = lambda r, it: any(it == _frac(c).lower() or (re.fullmatch(NUM, _frac(c)) and re.match(NUM, it) and _num(c) == key(it)[1][0]) for _, c in r[:1])
+    for a, b in pairs:
+        a, b = key(a)[0], key(b)[0]
+        for part in re.split(r"[;,\n]|\band\b|\.\s", body):
+            for one, two in ((a, b), (b, a)):
+                if one in part and two not in part:
+                    mine = {abs(_num(x)) for r in rows if owns(r, one) for _, c in r for x in re.findall(NUM, _frac(c))}
+                    other = {abs(_num(x)) for r in rows if owns(r, two) for _, c in r for x in re.findall(NUM, _frac(c))}
+                    bad += [raw for v, _, raw in _numbers(part) if abs(v) in other - mine]
+    return bad
+
+
+def wrong_place(answer, source_text, question):
+    """Values that stand in the right row but not in the column asked for, or in one of two columns that fit equally."""
+    asked = _asked_numbers(question)
+    said = {abs(v): raw for v, _, raw in _numbers(_frac(_answer_body(answer)))}
+    worked = {v for v, *_ in ((v, b) for _, v, b, _ in rules(source_text, question)) if any(abs(v - x) < 0.006 for x in said)}
+    rows, prose = [], set()
+    for b in _source_blocks(source_text):
+        lines = [r for r in (_cells(ln) for ln in b.splitlines() if ln.startswith("- ")) if r]
+        if not lines:
+            prose |= {abs(v) for v, _, _ in _numbers(_frac(b))}
+        if "Row that matches the question:\n- " in b:
+            lines = [_cells(b.split("Row that matches the question:\n", 1)[1].split("\n", 1)[0])]
+        elif SEVERAL in b or "NOTE: no row" in b:
+            continue
+        rows += [r for r in lines if all(any(_covers(c, q) or _covers(h, q) for h, c in r) for q in asked)]
+    if worked or not said:
+        return []
+    fine, bad = set(), []
+    for r in rows:
+        fit, vals = _columns(r, question, asked), {h: {abs(_num(x)) for x in re.findall(NUM, _frac(c))} for h, c in r}
+        top = max(fit.values(), default=0)
+        if top <= 0:
+            continue
+        best = [h for h in fit if fit[h] == top]
+        given = [h for h in best if vals[h] & set(said)]
+        twins = [h for h in best if given and h not in given and _plain(h) == _plain(given[0])
+                 and _column_measures(h, []) == _column_measures(given[0], []) and vals[h] != vals[given[0]]]
+        if given and not twins:
+            fine |= set(said)
+        elif twins or len({frozenset(_plain(h)) for h in best}) == 1:
+            inside = set().union(*vals.values())
+            if not (set(said) - asked) & prose:
+                bad += [said[v] for v in said if v in inside and said[v] not in bad]
+    return [] if fine else bad
+
+
+def wrong_passage(answer, source_text, question):
+    """A value from a sentence about something else, when another sentence with a value of the same kind says more of
+    what was asked: 30 minutes for lines above ground, asked about buried lines (24 hours)."""
+    words, body = _content(question) | _codes(question), _answer_body(answer)
+    said, tables = {(v, u) for v, u in _measured(body) if u}, set()
+    spots = []
+    for b in _source_blocks(source_text):
+        if any(ln.startswith("- ") for ln in b.splitlines()):
+            tables |= {abs(v) for v, _, _ in _numbers(_frac(b))}
+            continue
+        title = _content(_title(b.split("\n", 1)[0]))
+        for part in re.split(r"(?<=[.;])\s+|\n+", b.partition("\n")[2]):
+            spots.append((_content(part), title, {(v, u) for v, u in _measured(part) if u}))
+    out = []
+    for v, u in said:
+        kind = next((k for k in _ALIKE if u in k), {u})
+        homes = [s for s in spots if (v, u) in s[2]]
+        if not homes or v in tables or v in _asked_numbers(question):
+            continue
+        best = max(len(words & s[0]) for s in homes)
+        for w, _, vals in spots:
+            rival = {x for x in vals if x[1] in kind}
+            if rival and not rival & said and len(words & w) > best and all((w & words) - s[0] and s[0] - w - words for s in homes):
+                out.append("%g" % v)
+                break
+    return out
+
+
+def _asked_numbers(question):
+    plain = re.sub(r"(?i)\b(?:api|asme|astm|iso|en|is|bs|din|ansi|awwa|nace|section|clause|table|figure|appendix|para|rev|revision)\.?\s*[a-z]?\d[\d.]*", " ", question)
+    # "2 lines of 6 inch pipe": a count, not something a table is chosen by.
+    plain = re.sub(r"(?i)\b\d+\s+(?:nos?\.?|lines|pipes|pieces|flanges|spools|supports|joints|tanks|bolts|coats|times)\b(?!\s*(?:size|class))", " ", plain)
+    return {abs(v) for v, _, _ in _numbers(_frac(plain))}
+
+
 def unplaced(answer, source_text, question):
     """Values from a table row that does not account for every number in the question. Whatever the reason the matcher
     did not see it (a heading it does not know, a unit written another way), a row that says nothing about the class 300
     or the 150 C that was asked for cannot be the answer."""
-    plain = re.sub(r"(?i)\b(?:api|asme|astm|iso|en|is|bs|din|ansi|awwa|nace|section|clause|table|figure|appendix|para|rev|revision)\.?\s*[a-z]?\d[\d.]*", " ", question)
-    asked = {abs(v) for v, _, _ in _numbers(_frac(plain))}
+    asked = _asked_numbers(question)
     if not asked:
         return []
     rows, prose, sums = [], set(), {}
@@ -847,12 +976,6 @@ def unplaced(answer, source_text, question):
     for _, value, base, _ in rules(source_text, question):
         sums.setdefault(value, set()).add(base)
 
-    def covers(cell, v):
-        if any(abs(_num(x) - v) < 1e-9 for x in re.findall(NUM, _frac(cell))):
-            return True
-        test = _range(cell)[0] or _range(re.split(r"\s+[-\u2013\u2014]\s+(?=\D)|,\s", cell)[0])[0] or _range(re.sub(r"\s*\(.*?\)\s*$", "", cell))[0]
-        return bool(test) and any(test(x) for x in (v, -v))
-
     bad = []
     for v, _, raw in _numbers(_frac(_answer_body(answer))):
         v = abs(v)
@@ -860,7 +983,7 @@ def unplaced(answer, source_text, question):
             continue
         want = {v} | sums.get(v, set())
         homes = [(r, inside) for r, inside in rows if any(_num(x) in want for _, c in r for x in re.findall(NUM, _frac(c)))]
-        if homes and not any(inside is None or all(any(covers(c, q) or covers(h, q) for h, c in r) or (q in prose and q not in inside) for q in asked)
+        if homes and not any(inside is None or all(any(_covers(c, q) or _covers(h, q) for h, c in r) or (q in prose and q not in inside) for q in asked)
                              for r, inside in homes):
             bad.append(raw)
     return bad
@@ -872,6 +995,10 @@ def excluded(source_text, question):
     m = re.search(r"\b(?:except(?:ing)?|excluding|other than|apart from|besides)\b.*", question, re.I)
     if m:
         return m.group(0)
+    for w in re.findall(r"\bun([a-z]{5,})\b", question.lower()):  # "uninsulated", when the table says "insulated"
+        cells = " ".join(v.lower() for b in _source_blocks(source_text) for _, v in _cells(b))
+        if re.search(r"\b%s\b" % w, cells) and not re.search(r"\b(?:un|not |non-?)%s\b" % w, cells):
+            return "un" + w
     for m in re.finditer(r"\b(?:not|non|no|without)[ -]+(?:for |an? |the )?([a-z]{4,})", question.lower()):
         for b in _source_blocks(source_text):
             if "Row that matches the question:\n- " in b:
@@ -1012,7 +1139,7 @@ def misused_rules(answer, source_text, question):
     return missed, wrongly
 
 
-_MEASURES = {"mm", "m", "cm", "inch", "ft", "h", "min", "sec", "nm", "c", "f", "%", "micron", "bar", "psi", "kg", "kn", "mpa"}
+_MEASURES = {"mm", "m", "cm", "inch", "ft", "h", "min", "sec", "nm", "c", "f", "%", "micron", "bar", "psi", "kg", "kn", "mpa", "kpa"}
 _MORE_UNITS = {"percent": "%", "seconds": "sec", "second": "sec", "s": "sec", "minutes": "min", "feet": "ft", "foot": "ft"}
 
 
@@ -1036,7 +1163,8 @@ def wrong_units(answer, source_text):
             if u:
                 known.setdefault(v, set()).add(u)
         for h, cell in _cells(b):
-            units = {_measure(w) for w in re.findall(r"[a-zA-Z%°µ]+", h)} - {""}
+            # "200 C (MPa)": the value is in MPa, the 200 C says where it applies
+            units = {_measure(w) for w in re.findall(r"[a-zA-Z%°µ]+", re.sub(r"\d\s*°?\s*[a-zA-Z]+", " ", h))} - {""}
             for v, _, _ in _numbers(_frac(cell)):
                 known.setdefault(abs(v), set()).update(units)
     for _, value, base, _ in rules(source_text, ""):

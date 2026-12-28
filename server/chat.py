@@ -291,7 +291,8 @@ def verify(answer, grounding_text, question=""):
     units = grounding.wrong_units(text, grounding_text)
     partly = [n for n in grounding.some_of_several(text, grounding_text, question) + grounding.two_documents(text, grounding_text, question) if n not in row + column]
     if not row + column + partly:
-        row = grounding.unplaced(text, grounding_text, question)
+        row = grounding.unplaced(text, grounding_text, question) + grounding.mixed_up(text, grounding_text, question)
+        column = grounding.wrong_place(text, grounding_text, question) + grounding.wrong_passage(text, grounding_text, question)
     unclear = grounding.unclear_sign(question) and re.search(r"\d", grounding._answer_body(text))
     left_out = grounding.excluded(grounding_text, question)
     reason = ("it contained a value that is not in the documents" if unverified else

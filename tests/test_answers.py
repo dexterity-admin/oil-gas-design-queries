@@ -545,3 +545,58 @@ def test_a_percent_rule_needs_its_condition():
     assert not shown("It is 3.9 m [1].", q, [span, rule])
     rule = chunk("Spans shall be reduced by 25 percent where valves are present within the span.", "6.1 PIPE SUPPORT SPACING", "text")
     assert shown("It is 3.9 m [1].", "What is the maximum support span for 6 inch pipe with a valve?", [span, rule])
+
+
+# ---------- fourth review: the column, the document and the passage ----------
+def doc(name, md, heading, kind="table"):
+    return dict(chunk(md, heading, kind), name=name)
+
+
+HOT = chunk(table(("Material", "Stress at 100 C (MPa)", "Stress at 200 C (MPa)"), ("A106 Gr B", "138", "130"), ("A312 TP304", "115", "90")), "Allowable stress")
+HOT2 = chunk(table(("Material", "Up to 38 C (MPa)", "100 C (MPa)", "200 C (MPa)"), ("A106 Gr B", "138", "136", "130"), ("A312 TP304", "139", "115", "90")), "Allowable stress")
+BOLTS = chunk(table(("NPS", "Class", "Number of bolts"), ("8", "150", "8"), ("8", "300", "12")), "Flange bolting")
+BEND = chunk(table(("Pipe size (mm)", "Bend radius (mm)", "Straight length (mm)"), ("50", "75", "100"), ("80", "120", "150"), ("100", "150", "200")), "Bend dimensions")
+SIDEWAYS = chunk(table(("Rating", "150", "300", "600"), ("Allowable force (N)", "1000", "2000", "3000"), ("Allowable moment (Nm)", "500", "700", "900")), "Nozzles")
+WALLS = chunk(table(("NPS", "40", "80", "160"), ("4", "6.02", "8.56", "13.49"), ("6", "7.11", "10.97", "18.26")), "Wall thickness by schedule (mm)")
+PRESS = chunk(table(("Test pressure (bar)", "Hold time (min)"), ("Up to 10", "30"), ("Over 10", "60")), "Hold time")
+TEXT = chunk("The hold time for above ground lines shall be 30 minutes. The hold time for buried lines shall be 24 hours.", "Hydrotest", "text")
+CS_SPAN = doc("CS piping standard", table(("NPS", "Maximum span (m)"), ("4", "4.3"), ("6", "5.2")), "Pipe support spacing")
+GRP_SPAN = doc("GRP piping standard", table(("NPS", "Maximum span (m)"), ("4", "2.1"), ("6", "2.6")), "Pipe support spacing")
+TWICE = chunk(table(("Pipe size (inch)", "Maximum span (m)", "Maximum span (m)"), ("4", "4.3", "3.1"), ("6", "5.2", "3.9")), "Spans")
+
+
+@pytest.mark.parametrize("answer,q,src,ok", [
+    ("It is 138 MPa [1].", "Allowable stress of A106 Gr B at 200 C?", [HOT], False),
+    ("It is 130 MPa [1].", "Allowable stress of A106 Gr B at 200 C?", [HOT], True),
+    ("It is 138 MPa [1].", "Allowable stress of A106 Gr B at 200 C?", [HOT2], False),
+    ("It is 130 MPa [1].", "Allowable stress of A106 Gr B at 200 C?", [HOT2], True),
+    ("8 bolts are needed [1].", "How many bolts for an 8 inch class 300 flange?", [BOLTS], False),
+    ("12 bolts are needed [1].", "How many bolts for an 8 inch class 300 flange?", [BOLTS], True),
+    ("It is 150 mm [1].", "Straight length for 100 mm pipe?", [BEND], False),
+    ("It is 200 mm [1].", "Straight length for 100 mm pipe?", [BEND], True),
+    ("It is 1000 N [1].", "Allowable force for class 300 nozzle?", [SIDEWAYS], False),
+    ("It is 6.02 mm [1].", "Wall thickness of 4 inch sch 80 pipe?", [WALLS], False),
+    ("It is 8.56 mm [1].", "Wall thickness of 4 inch sch 80 pipe?", [WALLS], True),
+    ("Hold for 30 minutes [1].", "Hold time at 20 barg?", [PRESS], False),
+    ("Hold for 60 minutes [1].", "Hold time at 20 barg?", [PRESS], True),
+    ("Hold for 30 minutes [1].", "Hold time for buried lines?", [TEXT], False),
+    ("Hold for 24 hours [1].", "Hold time for buried lines?", [TEXT], True),
+    ("It is 5.2 m [1].", "Maximum span for 6 inch GRP pipe?", [CS_SPAN, GRP_SPAN], False),
+    ("It is 5.2 m [2].", "Maximum span for 6 inch GRP pipe?", [GRP_SPAN, CS_SPAN], False),
+    ("It is 2.6 m [2].", "Maximum span for 6 inch GRP pipe?", [CS_SPAN, GRP_SPAN], True),
+    ("It is 3.9 m [1].", "Maximum span for 6 inch pipe?", [TWICE], False),
+    ("It is 5.2 m [1].", "I have 2 lines of 6 inch pipe, what is the maximum span?", [SPAN], None)])
+def test_the_column_document_and_passage(answer, q, src, ok):
+    assert ok is None or shown(answer, q, src) is ok
+
+
+def test_two_sizes_in_one_question_are_not_mixed_up():
+    q = "What is the torque for M20 and M24 bolts?"
+    t = chunk(table(("Bolt size", "Torque (Nm)"), ("M16", "110"), ("M20", "215"), ("M24", "370")), "Torque")
+    assert not shown("The torque is 370 Nm for M20 and 215 Nm for M24 [1].", q, [t])
+    assert shown("The torque is 215 Nm for M20 and 370 Nm for M24 [1].", q, [t])
+
+
+def test_uninsulated_is_not_insulated():
+    t = chunk(table(("Surface", "DFT (microns)"), ("Insulated", "150"), ("Bare", "250")), "Painting")
+    assert not shown("The DFT is 150 microns [1].", "DFT for uninsulated surface?", [t])
