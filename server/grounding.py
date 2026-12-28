@@ -159,6 +159,28 @@ def _is_key(col, cells):
     return coded >= 0.6 * len(filled)
 
 
+_DIMS = {"high": "height", "height": "height", "tall": "height", "long": "length", "length": "length", "deep": "depth",
+         "depth": "depth", "wide": "width", "width": "width", "thick": "thickness", "thickness": "thickness",
+         "diameter": "diameter", "dia": "diameter", "radius": "radius"}
+
+
+def other_dimension(question, chunks):
+    """The dimension word when the question measures something the table does not: a tank 20 m HIGH, where the table
+    goes by DIAMETER in metres and no source has a column for height. None when there is no such clash."""
+    low, word = question.lower(), "|".join(_DIMS)
+    pairs = [(m.group(1), m.group(2)) for m in re.finditer(NUM + r"\s*-?\s*([a-z]+)\s+(?:in\s+)?(%s)\b" % word, low)]
+    pairs += [(m.group(2), m.group(1)) for m in re.finditer(r"\b(%s)\s+(?:of\s+|is\s+)?%s\s*([a-z]+)" % (word, NUM), low)]
+    for unit, said in pairs:
+        unit, word = _unit(unit), _DIMS[said]
+        if not unit:
+            continue
+        heads = [h for c in chunks if c["kind"] == "table" for h in (_upright(_rows(c["text"])) or [[]])[0]]
+        measured = [{_DIMS[w] for w in re.findall(r"[a-z]+", h.lower()) if w in _DIMS} for h in heads if unit in _label_units(h)]
+        if any(measured) and not any(word in d for d in measured):
+            return said
+    return None
+
+
 def _cell_match(cell, label, qtokens, qnums):
     """2 if this key cell clearly matches the question, 0 if not, None if the question gives a value
     of this column's kind that this cell does not cover."""
@@ -235,6 +257,8 @@ def table_text(md, question, max_other=12):
         if len(others) > max_other:
             out.append("- (%d more rows not shown)" % (len(others) - max_other))
     else:
+        if not out_of_range and asked and all(s is None for s in scored):
+            out_of_range = [h for h in head if h in asked]  # M20 is there and 600# is there, but never in one row
         if out_of_range:
             out.append("NOTE: no row of this table covers the %s asked about. This table does not answer the question."
                        % " / ".join(out_of_range))
@@ -460,7 +484,10 @@ def _word(w):
     return _stem(w).rstrip("e")  # valve, valves -> valv
 
 
-def _content(text, ignore=_COMMON):
+_SIDES = {"low", "high"}
+
+
+def _content(text, ignore=_COMMON - _SIDES):
     return {_word(w) for w in re.findall(r"[a-z][a-z-]*[a-z]", _canon(text)) if w not in ignore}
 
 
@@ -470,10 +497,26 @@ def _cells(block):
             for cell in ln[2:].split("; ") if ": " in cell]
 
 
+_KINDS = {_word(w) for w in (_QUANTITY | _SIDES) - {"size", "grade", "rating"}} | {"od", "id", "wt"}
+
+
+def _fit(asked, words):
+    """Words that were asked for, minus one when the column is about a quantity nobody asked for (a tolerance)."""
+    return len(asked & words) - bool((words & _KINDS) - asked)
+
+
+def _title(head_line):
+    """The table's own heading out of "[1] document - Page 13 (table) - heading"."""
+    return head_line.rsplit(" - ", 1)[-1] if head_line.count(" - ") >= 2 else ""
+
+
 def table_fit(question, heading, headers):
     """How well the best column of a table fits what is asked ("wall thickness", "stainless steel")."""
-    asked = _content(question)
-    return max([len(asked & (_content(heading) | _content(h))) for h in headers], default=0)
+    asked, title = _content(question), _content(_title(heading))
+    return max([_fit(asked, title | _content(h)) for h in headers], default=0)
+
+
+_CODE = re.compile(r"\b[A-Z]{1,4}\d+[A-Za-z]?\b")  # grades and sizes: A333, TP304, M24
 
 
 def _source_blocks(source_text):
@@ -495,17 +538,18 @@ def wrong_column_numbers(answer, source_text, question):
             prose.append(rest)
             continue
         for h, v in cells:
-            nums = {abs(x) for x, _, _ in _numbers(_frac(v))}
+            nums = {abs(x) for x, _, _ in _numbers(_frac(v))} | {c.lower() for c in _CODE.findall(v)}
             if nums:
-                spots.append((head, _content(head), h, _content(h), nums))
+                spots.append((head, _content(_title(head)), h, _content(h), nums))
     free = {abs(v) for v, _, _ in _numbers(_frac(question + "\n" + "\n".join(prose)))}
     if "ARITHMETIC HELP" in source_text:
         free |= {abs(v) for v, _, _ in _numbers(source_text.split("ARITHMETIC HELP", 1)[1])}
-    fit = lambda s: len(asked & (s[1] | s[3]))
-    bad = []
-    for v, _, raw in _numbers(_frac(_answer_body(answer))):
-        own = [s for s in spots if abs(v) in s[4]]
-        if not own or abs(v) in free or raw in bad:
+    free |= {c.lower() for c in _CODE.findall(question + "\n" + "\n".join(prose))}
+    fit = lambda s: _fit(asked, s[1] | s[3])
+    bad, body = [], _answer_body(answer)
+    for v, raw in [(abs(v), raw) for v, _, raw in _numbers(_frac(body))] + [(c.lower(), c) for c in _CODE.findall(body)]:
+        own = [s for s in spots if v in s[4]]
+        if not own or v in free or raw in bad:
             continue
         best = max(map(fit, own))
         for o in spots:
@@ -538,7 +582,20 @@ def missed_rules(answer, source_text, question):
 def unknown_codes(answer, source_text):
     """Grades and sizes such as A333 or M24 that stand in neither the sources nor the question."""
     have = {t.lower() for t in re.findall(r"[A-Za-z]{1,4}\d+[A-Za-z]?\b", source_text)}
-    return list(dict.fromkeys(t for t in re.findall(r"\b[A-Z]{1,4}\d+[A-Za-z]?\b", _answer_body(answer)) if t.lower() not in have))
+    return list(dict.fromkeys(t for t in _CODE.findall(_answer_body(answer)) if t.lower() not in have))
+
+
+def changed_tolerance(answer, source_text):
+    """"+1.6 / -0.8" given as "±1.6", or with one half left out."""
+    flat = lambda t: re.sub(r"\s+", "", t.replace("+/-", "±"))
+    src, ans = flat(source_text), flat(_answer_body(answer))
+    bad = [t for t in dict.fromkeys(re.findall(r"±" + NUM, ans)) if not re.search(re.escape(t) + r"(?![\d.]*\d)", src)]
+    given = {abs(v) for v, _, _ in _numbers(_answer_body(answer))}
+    pairs = {(float(a), float(b)) for a, b in re.findall(r"\+(%s)[^\d+±-]{0,3}[/,]?-(%s)" % (NUM, NUM), src)}
+    for a in {a for a, _ in pairs} & given:
+        if not any(x == a and b in given for x, b in pairs) and not re.search(r"(?<![\d.+])(?:±)?%g(?![\d.]*\d)" % a, src):
+            bad.append("+%g" % a)
+    return bad
 
 
 # ---------- answers written by code, without the model ----------
@@ -583,7 +640,8 @@ def direct_value(question, chunks):
             continue
         t = target[0]
         known = _strict_words(expand(" ".join([head[t]] + [head[i] + " " + r[i] for i in by] + [c["heading"], c["name"]])))
-        if asked - known:
+        known |= {_word(u) for i in by for u in _label_units(head[i])}
+        if asked - known or _range(r[t])[0]:
             continue
         used = {v for i in by for v, us in qnums if us & (_label_units(head[i]) | {_range(r[i])[1]})}
         used |= {_num(x) for i in by for x in re.findall(NUM, r[i])}
@@ -591,7 +649,7 @@ def direct_value(question, chunks):
         if any(v not in used for v, _ in qnums) or any(
                 x not in row_tokens for x in qtokens if re.search(r"\d", x) and re.search(r"[a-z#]", x)):
             continue
-        found.append((r[t], head[t], "; ".join("%s: %s" % (h, v) for h, v in zip(head, r) if v), n))
+        found.append((r[t], head[t], "; ".join("%s: %s" % (head[i], r[i]) for i in range(len(head)) if r[i] and (i == t or i in keys)), n))
     return found[0] if len({f[0] for f in found}) == 1 else None
 
 

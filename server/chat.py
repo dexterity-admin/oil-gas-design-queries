@@ -108,7 +108,7 @@ def needs_rewrite(question, prior, style):
 def _lean_block(chunks, question):
     """What the PC model reads. Reading is nearly all of its answer time, so it gets the matching row without the
     neighbouring rows, plus the text printed with that table; with no matching row, the two best passages.
-    Returns (text, [{n, row}] = the rows shown to the engineer at once). The checks still use the full sources."""
+    Returns (text, [{n, row}] = the rows shown to the engineer at once, what the best table has no row for). The checks still use the full sources."""
     full, _, sums = _source_block(chunks, question).partition("\n\nARITHMETIC HELP")
     blocks = re.split(r"\n\n(?=\[\d+\] )", full)
     fits = {}
@@ -129,7 +129,9 @@ def _lean_block(chunks, question):
     out = [blocks[i].split("\nOther rows of the same table")[0] for i in sorted(keep)]
     if sums:
         out.append("ARITHMETIC HELP" + sums)
-    return "\n\n".join(out), rows
+    note = [re.search(r"NOTE: no row of this table covers the (.*?) asked about", blocks[i]) for i, f in fits.items() if f == top]
+    gap = note[0].group(1) if note and all(note) and top >= 2 else ""
+    return "\n\n".join(out), rows, gap
 
 
 def understand(question, prior):
@@ -211,7 +213,13 @@ def prepare(messages, style="english", query=None, stage=None, local=True, answe
         return {"query": query, "sources": sources, "skip_model": True, "grounding": "",
                 "message": "The documents do not cover this: the library never mentions %s. The closest passages are "
                            "listed above so you can check them, or try other words." % ", ".join('"%s"' % m for m in missing[:4])}
-    evidence = _lean_block(chunks, question + " " + query)[1] if chunks else []
+    evidence, gap = _lean_block(chunks, question + " " + query)[1:] if chunks else ([], "")
+    clash = grounding.other_dimension(query, chunks) if local else None
+    if local and (gap or clash):  # a small model picks the nearest row even when told there is none
+        why = ("the table goes by another measurement, not by \u201c%s\u201d" % clash if clash else
+               "the table about this has no row for the %s you asked about" % gap)
+        return {"query": query, "sources": sources, "skip_model": True, "grounding": "",
+                "message": "The documents do not cover this: %s. Open the sources above to check." % why}
     cell = grounding.direct_value(question, chunks) if direct and known and chunks else None
     if cell:
         value, column, row, i = cell
@@ -254,7 +262,8 @@ def verify(answer, grounding_text, question=""):
         # A refusal stands, but nothing the model adds to it is worth showing.
         return {"unverified": [], "other_row": [], "withheld": False, "refused": True, "reason": "",
                 "message": "The documents do not cover this."}
-    unverified = grounding.unverified_numbers(text, grounding_text) + grounding.unknown_codes(text, grounding_text)
+    unverified = (grounding.unverified_numbers(text, grounding_text) + grounding.unknown_codes(text, grounding_text)
+                  + grounding.changed_tolerance(text, grounding_text))
     row = grounding.other_row_numbers(text, grounding_text)
     column = [n for n in grounding.wrong_column_numbers(text, grounding_text, question) if n not in row]
     rules = grounding.missed_rules(text, grounding_text, question)

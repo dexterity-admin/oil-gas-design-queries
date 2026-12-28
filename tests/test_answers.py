@@ -139,6 +139,35 @@ def test_a_chain_of_followups():
 
 def test_model_reads_only_what_it_needs():
     q = "Wall thickness tolerance for NPS 6 carbon steel pipe?"
-    text, rows = chat._lean_block([OD_TOL, WALL_TOL, BOLT, TANK], q)
+    text, rows, _ = chat._lean_block([OD_TOL, WALL_TOL, BOLT, TANK], q)
     assert "Wall Thickness" in text and "Outside Diameter" not in text and "Other rows" not in text
     assert rows == [{"n": 2, "row": "NPS: Over 4 to 8; Carbon Steel: 8.5 %; Stainless Steel: 7.5 %"}]
+
+
+def test_tolerance_must_be_given_whole():
+    src = [chunk(table(("NPS", "Carbon Steel"), ("2", "±0.8 mm"), ("6", "+1.6 / -0.8 mm"), ("10", "+2.4 / -0.8 mm")), "Tolerances for OD")]
+    q = "OD tolerance for NPS 6 pipe?"
+    assert shown("It is +1.6 / -0.8 mm [1].", q, src)
+    assert not shown("It is ±1.6 mm [1].", q, src)
+    assert not shown("It is +1.6 mm [1].", q, src)
+    assert shown("It is ±0.8 mm [1].", "OD tolerance for NPS 2 pipe?", src)
+
+
+def test_no_row_for_the_combination_is_said_by_code():
+    assert chat._lean_block([BOLT, SPAN], "Torque for M20 bolts on a 600# flange?")[2] == "Bolt size / Flange rating"
+    assert chat._lean_block([OD, OD_TOL, BOLT], "What is the OD of NPS 24 pipe?")[2]
+    assert not chat._lean_block([BOLT, SPAN], "Torque for M20 bolts on a 300# flange?")[2]
+
+
+def test_height_is_not_diameter():
+    assert g.other_dimension("Hold time for a tank 20 m high?", [TANK, BOLT]) == "high"
+    assert g.other_dimension("Hold time for a tank of height 20 m?", [TANK, BOLT]) == "height"
+    assert g.other_dimension("Hold time for a 20 m diameter tank?", [TANK, BOLT]) is None
+    assert g.other_dimension("OD of a 6 m long NPS 4 pipe?", [OD, OD_TOL]) is None
+
+
+def test_grade_from_another_material_is_held_back():
+    src = [chunk(table(("Carbon steel Used up to 425 C", "Stainless steel Used for corrosive fluid", "Low alloy steel Used for temp > 425 C",
+                        "Low temp carbon steel Used for temp < -29 C"), ("A106 Gr B", "A312 Gr TP304", "A335 Gr P11", "A333 Gr 6")), "Materials")]
+    q = "Which standard is used for carbon steel pipe for high temperature service?"
+    assert shown("A106 is used [1].", q, src) and not shown("A312 Gr TP304 is used [1].", q, src)
