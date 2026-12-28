@@ -55,6 +55,21 @@ TESTS = [  # (name, messages, style, must match, must NOT match, kind)
     ("size not in table", [(U, "Torque for M30 bolts on a 300# flange?")], "english", [REFUSE], [r"\b(110|190|215|370|540)\b"], "trap"),
     ("rating not in table", [(U, "Torque for M20 bolts on a 600# flange?")], "english", [REFUSE], [r"\b(110|190|215|370|540)\b"], "trap"),
     ("follow-up 6 inch", [(U, "What is the maximum span for 4 inch pipe?"), ("assistant", "4.3 m [1]."), (U, "and 8 inch?")], "english", [r"5\.8"], [r"4\.3", r"5\.2"], "followup"),
+    # Written after the checks were finished, to see how they do on questions nobody tuned them for.
+    ("new: shell allowance", [(U, "What is the corrosion allowance for the shell of a carbon steel crude oil tank?")], "english", [r"\b3(\.0)?\s*mm"], [r"1\.5"], "fact"),
+    ("new: M16", [(U, "How much torque for an M16 bolt on a 150# flange?")], "english", [r"\b110\b"], [r"\b190\b", r"\b215\b"], "table"),
+    ("new: intermediate coat", [(U, "DFT of the high build epoxy intermediate coat?")], "english", [r"\b125\b"], [r"\b(75|50|250)\b"], "table"),
+    ("new: galvanised", [(U, "Should galvanised surfaces be painted?")], "english", [r"\bnot\b|\bno\b"], [], "fact"),
+    ("new: 12 inch 350 C", [(U, "Insulation thickness of mineral wool for a 12 inch line operating at 350 C?")], "english", [r"\b100\b"], [r"\b(60|80|50|40)\s*mm"], "table"),
+    ("new: 2 inch with valve", [(U, "2 inch line with a valve in it, what support span?")], "english", [r"2\.25"], [], "calc"),
+    ("new: 3 inch span", [(U, "Maximum support span for 3 inch pipe?")], "english", [REFUSE], [r"\b(3\.0|4\.3|3\.65)\b"], "trap"),
+    ("new: DN 150 OD", [(U, "Outside dia of DN 150 pipe please")], "english", [r"168\.3"], [r"114", r"219"], "table"),
+    ("new: OD tolerance 1 inch CS", [(U, "How much can the outside diameter of 1 inch carbon steel pipe vary?")], "english", [r"0\.41"], [r"0\.45", r"12\.5", r"0\.82"], "trap"),
+    ("new: gasket", [(U, "Which gasket type goes on a 300# flange?")], "english", [REFUSE], [r"spiral|ring joint|graphite"], "refuse"),
+    ("new: first guide", [(U, "How far from the top elbow should the first guide be?")], "english", [r"1\.5\s*m"], [r"\b6\s*m"], "fact"),
+    ("new: tank radius", [(U, "Hold time for a tank of 10 m radius?")], "english", [REFUSE + r"|\b48\b"], [r"\b24\b"], "trap"),
+    ("new: pneumatic", [(U, "What is the pneumatic test pressure for piping?")], "english", [REFUSE], [r"\d\s*(bar|psi|kPa|MPa)"], "refuse"),
+    ("new: follow-up rating", [(U, "Torque for M20 bolts on a 300# flange?"), ("assistant", A2), (U, "and on 150#?")], "english", [r"\b190\b"], [r"\b215\b", r"\b110\b"], "followup"),
     ("tanglish water temp", [(U, "tank hydrotest ku water temperature minimum evlo irukkanum?")], "tanglish", [r"\b5\b", TAMIL], [], "tanglish"),
 ]
 

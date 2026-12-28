@@ -403,6 +403,8 @@ def other_row_numbers(answer, source_text):
             mode = "other"
         elif s.startswith("Value that answers the question:"):
             matched |= {abs(v) for v, _, _ in _numbers(s)}
+        elif s.startswith('- Rule "'):
+            matched |= {abs(v) for v, _, _ in _numbers(s)}
         elif mode in ("match", "other") and s.startswith("- "):
             (matched if mode == "match" else ruled_out).update(abs(v) for v, _, _ in _numbers(s))
         else:
@@ -562,21 +564,75 @@ def wrong_column_numbers(answer, source_text, question):
     return bad
 
 
-def missed_rules(answer, source_text, question):
-    """Rules ("reduce by 25 percent where valves are present") whose special condition is in the question while the
-    calculated value is not in the answer."""
-    given, out = {v for v, _, _ in _numbers(answer)}, {}
-    asked = _content(question)
-    for sent, value in re.findall(r'(?m)^- Rule "(.*)" -> .*= (%s)$' % NUM, source_text):
+def rules(source_text, question):
+    """[(rule sentence, calculated value, base value, does its special condition stand in the question)]. "Reduce by 25
+    percent where valves are present" applies only when the question speaks of a valve."""
+    asked, out = _content(question), []
+    for sent, base, value in re.findall(r'(?m)^- Rule "(.*)" -> (?:%s percent of )?(%s).*= (%s)$' % (NUM, NUM, NUM), source_text):
         key = sent[:60]
         home = next((b for b in _source_blocks(source_text) if key in re.sub(r"\s+", " ", b)), "")
         usual = set()
         for s in re.split(r"(?<=[.;])\s+", re.sub(r"\s+", " ", home)):
             if key not in s and not re.search(r"(?:percent|%)", s):
                 usual |= _content(s)
-        if asked & (_content(sent) - usual):
-            out.setdefault(sent, []).append(float(value))
-    return [s for s, vals in out.items() if not any(abs(v - g) < 0.006 for v in vals for g in given)]
+        out.append((sent, float(value), float(base), bool(asked & (_content(sent) - usual))))
+    return out
+
+
+def applicable_help(sums, source_text, question):
+    """The arithmetic lines whose condition is in the question: a model given the others uses them anyway."""
+    yes = {sent for sent, _, _, applies in rules(source_text, question) if applies}
+    lines = sums.strip().split("\n")
+    keep = [ln for ln in lines[1:] if any(ln.startswith('- Rule "%s"' % s) for s in yes)]
+    return "\n".join([lines[0]] + keep) if keep else ""
+
+
+def misused_rules(answer, source_text, question):
+    """Rules the answer left out although they apply, or used although their condition is not in the question."""
+    given, found = {v for v, _, _ in _numbers(answer)}, rules(source_text, question)
+    has = lambda v: any(abs(v - g) < 0.006 for g in given)
+    must = {}
+    for sent, value, _, applies in found:
+        if applies:
+            must.setdefault(sent, []).append(value)
+    missed = [s for s, vals in must.items() if not any(map(has, vals))]
+    plain = {v for b in _source_blocks(source_text) for v, _, _ in _numbers(b) if "Other rows" not in b}
+    plain |= {v for _, v, _, applies in found if applies}
+    wrongly = [s for s, v, _, applies in found if not applies and has(v) and v not in plain]
+    return missed, wrongly
+
+
+_MEASURES = {"mm", "m", "cm", "inch", "ft", "h", "min", "sec", "nm", "c", "f", "%", "micron", "bar", "psi", "kg", "kn", "mpa"}
+_MORE_UNITS = {"percent": "%", "seconds": "sec", "second": "sec", "s": "sec", "minutes": "min", "feet": "ft", "foot": "ft"}
+
+
+def _measure(word):
+    w = word.lower().strip(".,;:()[]")
+    u = _MORE_UNITS.get(w) or _unit(w)
+    return u if u in _MEASURES and w != "in" else ""  # "in" is far more often the word than the unit
+
+
+def wrong_units(answer, source_text):
+    """Values given in another unit than the document's: 3.225 inches where the table is in metres."""
+    known = {}
+    after = lambda t: [(abs(_num(m.group(1))), _measure(m.group(2))) for m in
+                       re.finditer(r"(?<![\w.])(\d+(?:\.\d+)?)\s*-?\s*(?:degrees\s+)?([a-zA-Z%°\"µ]+)", _frac(t))]
+    for b in _source_blocks(source_text):
+        for v, u in after(b.partition("\n")[2]):
+            if u:
+                known.setdefault(v, set()).add(u)
+        for h, cell in _cells(b):
+            units = {_measure(w) for w in re.findall(r"[a-zA-Z%°µ]+", h)} - {""}
+            for v, _, _ in _numbers(_frac(cell)):
+                known.setdefault(abs(v), set()).update(units)
+    for _, value, base, _ in rules(source_text, ""):
+        known.setdefault(value, set()).update(known.get(base, set()))
+    out = []
+    for v, u in after(_answer_body(answer)):
+        units = known.get(v) or next((us for k, us in known.items() if abs(k - v) < 0.006 and v != int(v)), set())
+        if u and units and u not in units:
+            out.append("%g %s" % (v, u))
+    return list(dict.fromkeys(out))
 
 
 def unknown_codes(answer, source_text):
@@ -649,7 +705,7 @@ def direct_value(question, chunks):
         if any(v not in used for v, _ in qnums) or any(
                 x not in row_tokens for x in qtokens if re.search(r"\d", x) and re.search(r"[a-z#]", x)):
             continue
-        found.append((r[t], head[t], "; ".join("%s: %s" % (head[i], r[i]) for i in range(len(head)) if r[i] and (i == t or i in keys)), n))
+        found.append((r[t], head[t], "; ".join("%s: %s" % (head[i], r[i]) for i in range(len(head)) if r[i] and (i == t or i in by)), n))
     return found[0] if len({f[0] for f in found}) == 1 else None
 
 

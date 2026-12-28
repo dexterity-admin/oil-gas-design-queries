@@ -171,3 +171,21 @@ def test_grade_from_another_material_is_held_back():
                         "Low temp carbon steel Used for temp < -29 C"), ("A106 Gr B", "A312 Gr TP304", "A335 Gr P11", "A333 Gr 6")), "Materials")]
     q = "Which standard is used for carbon steel pipe for high temperature service?"
     assert shown("A106 is used [1].", q, src) and not shown("A312 Gr TP304 is used [1].", q, src)
+
+
+def test_a_rule_that_does_not_apply_is_neither_offered_nor_accepted():
+    q = "What is the maximum support span for 6 inch carbon steel pipe?"
+    assert "ARITHMETIC" not in chat._lean_block([SPAN, RULES], q)[0]
+    assert not shown("The maximum support span is 3.9 meters [1].", q, [SPAN, RULES])
+    assert shown("The maximum support span is 5.2 meters [1].", q, [SPAN, RULES])
+    lean = chat._lean_block([SPAN, RULES], "Span for a 4 inch pipe with a valve?")[0]
+    assert "= 3.225" in lean and "= 3.44" not in lean
+
+
+def test_units_must_be_the_documents():
+    q = "Span for a 4 inch pipe with a valve in the span?"
+    assert not shown("The reduced span is 3.225 inches [1].", q, [SPAN, RULES])
+    assert shown("The reduced span is 3.23 m [1].", q, [SPAN, RULES])
+    assert not shown("The torque is 215 mm [1].", "Torque for M20 bolts on a 300# flange?", [BOLT]) 
+    assert not shown("The OD is 114 inches [1].", "Outside diameter of NPS 4 pipe with paint?", [OD])
+    assert shown("The OD is 114 mm for NPS 4, that is 4 inch pipe [1].", "Outside diameter of NPS 4 pipe with paint?", [OD])

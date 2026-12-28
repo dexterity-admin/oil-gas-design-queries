@@ -127,8 +127,9 @@ def _lean_block(chunks, question):
         keep = [i for i in range(len(blocks)) if fits.get(i, top) == top][:2] or [0]
     rows = [{"n": i + 1, "row": blocks[i].split("Row that matches the question:\n- ")[1].split("\n")[0]} for i in hit]
     out = [blocks[i].split("\nOther rows of the same table")[0] for i in sorted(keep)]
+    sums = grounding.applicable_help("ARITHMETIC HELP" + sums, full + "\n\nARITHMETIC HELP" + sums, question) if sums else ""
     if sums:
-        out.append("ARITHMETIC HELP" + sums)
+        out.append(sums)
     note = [re.search(r"NOTE: no row of this table covers the (.*?) asked about", blocks[i]) for i, f in fits.items() if f == top]
     gap = note[0].group(1) if note and all(note) and top >= 2 else ""
     return "\n\n".join(out), rows, gap
@@ -266,11 +267,14 @@ def verify(answer, grounding_text, question=""):
                   + grounding.changed_tolerance(text, grounding_text))
     row = grounding.other_row_numbers(text, grounding_text)
     column = [n for n in grounding.wrong_column_numbers(text, grounding_text, question) if n not in row]
-    rules = grounding.missed_rules(text, grounding_text, question)
+    missed, wrongly = grounding.misused_rules(text, grounding_text, question)
+    units = grounding.wrong_units(text, grounding_text)
     reason = ("it contained a value that is not in the documents" if unverified else
               "it used a table row that does not match the question" if row else
               "it used a column or table about something else" if column else
-              "it left out a rule that applies here: \u201c%s\u201d" % rules[0] if rules else "")
+              "it left out a rule that applies here: \u201c%s\u201d" % missed[0] if missed else
+              "it used a rule whose condition is not in your question: \u201c%s\u201d" % wrongly[0] if wrongly else
+              "it gave a value in a different unit from the document (%s)" % ", ".join(units) if units else "")
     if not text:
         reason = "the model gave no answer"
     return {"unverified": unverified, "other_row": row + column, "withheld": bool(reason), "refused": False, "reason": reason,
