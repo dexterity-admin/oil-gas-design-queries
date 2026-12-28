@@ -19,7 +19,7 @@
 
 DexMentor answers engineers' questions from **your company's own standards, design bases and reference documents**. Every fact is pinned to the exact page it came from, and nothing leaves your office.
 
-<p align="center"><img src="docs/demo.gif" alt="DexMentor answering a question and a follow-up, with the source page highlighted" width="92%"></p>
+<p align="center"><img src="docs/demo.gif" alt="DexMentor reading a bolt torque from a table, a follow-up, and a worked-out support span with the source page highlighted" width="92%"></p>
 
 ## What it does
 
