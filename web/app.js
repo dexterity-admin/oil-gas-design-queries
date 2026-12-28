@@ -221,7 +221,8 @@ const RUN = 'M59 699L346 557L378 551L413 553L436 561L595 640L609 643L622 640L632
 function hero() {
   const docs = lib?.docs || [], name = (d) => esc(d.name.replace(/\.[a-z]+$/i, '')), t = document.documentElement.dataset.theme;
   const sheets = docs.slice(0, 4).map((d) => `<button class="sheetlet" data-q="What does ${name(d)} cover?" title="Ask what ${name(d)} covers"><span class="pg ${d.kind}">${d.kind === 'pdf' ? `<img alt="" loading="lazy" src="api/docs/${d.id}/page/1.png?small=1">` : ''}</span><b>${name(d)}</b><small>${esc(d.kind.toUpperCase())}, ${d.pages} page${d.pages === 1 ? '' : 's'}</small></button>`).join('');
-  return `<div class="hero${enter(heroAt)}"><div class="scene" aria-hidden="true"><img src="img/home-${t}-off.webp" alt=""><svg viewBox="0 0 1720 1180"><defs><mask id="run" maskUnits="userSpaceOnUse" x="0" y="0" width="1720" height="1180"><path pathLength="1" d="${RUN}"/><rect x="1330" y="330" width="390" height="520"/></mask></defs><image href="img/home-${t}-on.webp" width="1720" height="1180" mask="url(#run)"/></svg></div>
+  const now = enter(heroAt), run = now && !matchMedia('(prefers-reduced-motion:reduce)').matches;
+  return `<div class="hero${now}"><div class="scene" aria-hidden="true">${run ? `<img src="img/home-${t}-off.webp" alt=""><svg viewBox="0 0 1720 1180"><defs><mask id="run" maskUnits="userSpaceOnUse" x="0" y="0" width="1720" height="1180"><path pathLength="1" d="${RUN}"/><rect x="1330" y="330" width="390" height="520"/></mask></defs><image href="img/home-${t}-on.webp" width="1720" height="1180" mask="url(#run)"/></svg>` : `<img src="img/home-${t}-on.webp" alt="">`}</div>
     <div class="pitch"><h1>Ask the standards.<br><em>Check the source.</em></h1>
     <p>Every answer comes from your own documents, and the page it came from opens beside it.</p></div>
     ${sheets ? `<div class="shelf"><h2>${lib.documents} document${lib.documents === 1 ? '' : 's'} on the shelf</h2><div class="row4">${sheets}</div></div>` : ''}</div>`;
@@ -283,6 +284,13 @@ function trace(bot, t, k = '', same = false) {
   if (same && prev && prev.k === k) prev.t = t; else bot.trace.push({ t, k });
   const el = $('doing'); if (el) el.textContent = t;
 }
+// The line has filled: one picture is enough from here, so the dry one and the mask give their memory back.
+$('thread').addEventListener('animationend', async (e) => {
+  if (e.animationName !== 'dx-show') return;
+  const scene = e.target.closest('.scene'), full = new Image();
+  full.alt = ''; full.src = scene.querySelector('image').getAttribute('href');
+  try { await full.decode(); scene.replaceChildren(full); } catch { /* keep the two pictures */ }
+});
 $('thread').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.n) {
