@@ -416,3 +416,79 @@ def test_a_lone_mark_as_a_follow_up_does_not_stop_the_app():
 def test_the_schedule_is_shown_even_when_it_is_a_bare_number():
     t = chunk(table(("NPS", "Schedule", "Wall thickness (mm)"), ("4", "40", "6.02"), ("6", "40", "7.11")), "Pipe wall")
     assert "Schedule: 40" in g.direct_value("What is the wall thickness of 4 inch pipe?", [t])[2]
+
+
+# ---------- second review: signs, units, schedules, grades, sides, revisions ----------
+MATERIAL = chunk(table(("Design temperature (C)", "Material grade"), ("-46 to -30", "A333 Gr 6"), ("-29 to 200", "A106 Gr B"), ("201 to 400", "A335 P11")), "Material selection")
+STRESS = chunk(table(("Temperature (C)", "Allowable stress (MPa)"), ("100", "138"), ("200", "129"), ("300", "118")), "Allowable stress")
+SHELL = chunk(table(("Tank diameter (m)", "Shell thickness (mm)"), ("Up to 15", "5"), ("Over 15 to 36", "6"), ("Over 36 to 60", "8")), "Shell")
+SCHED = chunk(table(("NPS", "Schedule", "Wall thickness (mm)"), ("4", "40", "6.02"), ("6", "40", "7.11"), ("6", "80", "10.97"), ("8", "40", "8.18")), "Pipe wall")
+CLASSES = chunk(table(("Bolt size", "Class", "Torque (Nm)"), ("M20", "150", "190"), ("M20", "300", "215"), ("M24", "300", "370")), "Torque")
+STUDS = chunk(table(("Service", "Stud", "Gasket"), ("Low temperature", "A320 L7", "SS316"), ("Normal", "A193 B7", "CS"), ("High temperature", "A193 B16", "SS321")), "Studs")
+SIDES = chunk(table(("Bolt size", "Minimum torque (Nm)", "Maximum torque (Nm)"), ("M20", "180", "215"), ("M24", "300", "370")), "Torque")
+RATING = chunk(table(("Temperature (C)", "Class 150 (bar)", "Class 300 (bar)"), ("100", "17.7", "46.6"), ("200", "13.8", "43.8")), "Pressure rating")
+SERVICE = chunk(table(("Service", "Hold time (h)"), ("Water", "2"), ("Sour gas", "6"), ("Steam", "4")), "Hold time")
+
+
+@pytest.mark.parametrize("minus", ["-40 C", "\u221240 C", "- 40 C", "\u201340 \u00b0C", "-40 deg C", "minus 40 C"])
+def test_every_way_of_writing_minus(minus):
+    q = "Which material grade at %s?" % minus
+    assert (g.direct_value(q, [MATERIAL]) or ["A333 Gr 6"])[0] == "A333 Gr 6"
+    assert shown("Use A333 Gr 6 [1].", q, [MATERIAL])
+    assert not shown("Use A106 Gr B [1].", q, [MATERIAL])
+
+
+def test_a_follow_up_keeps_the_sign():
+    assert g.followup("what about -40 C?", "Which material grade at 50 C?")[0] == "Which material grade at -40 C?"
+    assert g.followup("what about 50 C?", "Which material grade at -40 C?")[0] == "Which material grade at 50 C?"
+
+
+@pytest.mark.parametrize("q,src,wrong", [
+    ("What is the allowable stress at temperature 200 F?", STRESS, "129 MPa"), ("Allowable stress at 200 deg F?", STRESS, "129 MPa"),
+    ("Allowable stress at 200 degrees Fahrenheit?", STRESS, "129 MPa"), ("Shell thickness for tank diameter 50 ft?", SHELL, "8 mm")])
+def test_a_value_in_another_unit_is_not_looked_up(q, src, wrong):
+    assert g.direct_value(q, [src]) is None
+    assert not shown("It is %s [1]." % wrong, q, [src])
+
+
+@pytest.mark.parametrize("answer,q,src,ok", [
+    ("It is 129 MPa [1].", "Allowable stress at 200 deg C?", STRESS, True),
+    ("It is 6.02 mm [1].", "What is the wall thickness of 4 inch schedule 80 pipe?", SCHED, False),
+    ("It is 10.97 mm [1].", "What is the wall thickness of 6 inch schedule 80 pipe?", SCHED, True),
+    ("It is 10.97 mm [1].", "What is the wall thickness of 6 inch SCH80 pipe?", SCHED, True),
+    ("It is 7.11 mm [1].", "What is the wall thickness of 6 inch sch 80 pipe?", SCHED, False),
+    ("The torque is 370 Nm [1].", "Torque for M24 bolts on class 150 flange?", CLASSES, False),
+    ("The torque is 215 Nm [1].", "Torque for M20 bolts on class 300 flange?", CLASSES, True),
+    ("The torque is 215 Nm [1].", "Torque for M20 bolts on a class 300 flange?", BOLT, True),
+    ("The torque is 190 Nm [1].", "Torque for M20 bolts on a class 300 flange?", BOLT, False),
+    ("Use A320 L7 studs [1].", "Which stud for high temperature service?", STUDS, False),
+    ("Use A193 B16 studs [1].", "Which stud for high temperature service?", STUDS, True),
+    ("It is 180 Nm [1].", "What is the maximum torque for M20 bolts?", SIDES, False),
+    ("It is 215 Nm [1].", "What is the maximum torque for M20 bolts?", SIDES, True),
+    ("It is 17.7 bar [1].", "Pressure rating of class 300 flange at 100 C?", RATING, False),
+    ("It is 46.6 bar [1].", "Pressure rating of class 300 flange at 100 C?", RATING, True),
+    ("It is 2 hours [1].", "Hold time for all services except water?", SERVICE, False),
+    ("It is 6 hours [1].", "Hold time for sour gas service?", SERVICE, True)])
+def test_units_schedules_grades_and_sides(answer, q, src, ok):
+    assert shown(answer, q, [src]) is ok
+
+
+def test_two_revisions_that_disagree():
+    q = "What is the maximum span for 6 inch pipe?"
+    old = chunk(table(("Pipe size (inch)", "Maximum span (m)"), ("4", "4.3"), ("6", "5.2")), "Spans")
+    new = chunk(table(("NPS", "Max. span (m)"), ("4", "4.0"), ("6", "4.9")), "Spans")
+    same = chunk(table(("Pipe size (inch)", "Maximum span (m)"), ("4", "4.0"), ("6", "4.9")), "Spans")
+    assert g.direct_value(q, [old, new]) is None and g.direct_value(q, [new, old]) is None
+    assert not shown("It is 5.2 m [1].", q, [old, same])
+    assert shown("It is 5.2 m in one and 4.9 m in the other [1][2].", q, [old, same])
+
+
+def test_minutes_are_not_a_minimum():
+    t = chunk(table(("Service", "Hold time (min)"), ("Water", "30"), ("Steam", "10")), "Hold")
+    assert g.direct_value("What is the minimum hold time for water service?", [t]) is None
+
+
+def test_the_value_of_another_material_is_not_shown_as_a_condition():
+    t = chunk(table(("NPS", "Carbon steel", "Stainless steel"), ("Up to 4", "0.82 mm", "0.77 mm"), ("Over 4 to 8", "1.62 mm", "1.35 mm")), "Outside diameter tolerance")
+    hit = g.direct_value("Outside diameter tolerance for NPS 6 stainless steel pipe?", [t])
+    assert hit[0] == "1.35 mm" and "1.62" not in hit[2]

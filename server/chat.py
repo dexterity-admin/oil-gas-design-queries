@@ -274,8 +274,8 @@ async def reword_tanglish(english):
 def verify(answer, grounding_text, question=""):
     """Decides whether an answer may be shown. A value that is not in the sources, or that comes from the wrong row,
     column or rule, is never shown as an answer: the engineer is sent to the page instead."""
-    text = grounding.spelled(grounding.tidy(_clean(answer)))
-    grounding_text = grounding.spelled(grounding_text)
+    text = grounding.signs(grounding.spelled(grounding.tidy(_clean(answer))))
+    grounding_text = grounding.signs(grounding.spelled(grounding_text))
     question = (grounding_text.rstrip().rsplit("\n", 1)[-1] + " " + (question or "")).strip()
     if re.match(r"\W*the documents do not cover this", text, re.I):
         # A refusal stands, but nothing the model adds to it is worth showing.
@@ -289,14 +289,16 @@ def verify(answer, grounding_text, question=""):
                                        + grounding.wrong_words(text, grounding_text, question)) if n not in row]
     missed, wrongly = grounding.misused_rules(text, grounding_text, question)
     units = grounding.wrong_units(text, grounding_text)
-    partly = [n for n in grounding.some_of_several(text, grounding_text, question) if n not in row + column]
+    partly = [n for n in grounding.some_of_several(text, grounding_text, question) + grounding.two_documents(text, grounding_text) if n not in row + column]
+    left_out = grounding.excluded(grounding_text, question)
     reason = ("it contained a value that is not in the documents" if unverified else
               "it used a table row that does not match the question" if row else
               "it used a column or table about something else" if column else
               "it gave only one of several entries that fit your question" if partly else
               "it left out a rule that applies here: \u201c%s\u201d" % missed[0] if missed else
               "it used a rule whose condition is not in your question: \u201c%s\u201d" % wrongly[0] if wrongly else
-              "it gave a value in a different unit from the document (%s)" % ", ".join(units) if units else "")
+              "it gave a value in a different unit from the document (%s)" % ", ".join(units) if units else
+              "your question leaves something out (\u201c%s\u201d), which I cannot check against a table" % left_out if left_out else "")
     if not text:
         reason = "the model gave no answer"
     return {"unverified": unverified, "other_row": row + column + partly, "withheld": bool(reason), "refused": False, "reason": reason,
