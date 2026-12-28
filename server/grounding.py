@@ -273,7 +273,7 @@ def _marks(text):
 def _sized(header):
     """A column headed NPS, NB, DN, Schedule or Class names a size: a row is chosen by it even when it holds bare numbers."""
     return not re.search(r"\d", header) and bool(set(re.findall(r"[a-z]+", header.lower())) & {"nps", "nb", "dn", "schedule", "sch", "class"}
-                                                     or re.search(r"(?i)^\s*rating\s*$|flange rating", header))
+                                                     or re.search(r"(?i)^\s*rating\s*$|flange rating|^\s*(?:fluid\s+)?(?:service|fluid|application|condition)\s*$", header))
 
 
 def _cell_match(cell, label, qtokens, qnums):
@@ -666,8 +666,13 @@ def _word(w):
 _SIDES = {"low", "high"}
 
 
+_ASKED_AS = {"wide": "width", "thick": "thickness", "heavy": "weight", "deep": "depth", "tall": "height"}
+
+
 def _content(text, ignore=_COMMON - _SIDES):
-    return {_word(w) for w in re.findall(r"[a-z][a-z-]*[a-z]", _canon(text)) if w not in ignore}
+    text = re.sub(r"(?i)\bhow (wide|thick|heavy|deep|tall)\b", lambda m: _ASKED_AS[m.group(1).lower()], text)
+    text = re.sub(r"(?i)\b(long|short)[ -]radius\b", lambda m: m.group(1) + "radius", text)
+    return {_word(w) for w in re.findall(r"[a-z][a-z-]*[a-z]", re.sub(r"\bnon-", "un", _canon(text))) if w not in ignore}
 
 
 def _cells(block):
@@ -699,6 +704,19 @@ _CODE = re.compile(r"\b[A-Z]{1,4}\d+[A-Za-z]?\b")  # grades and sizes: A333, TP3
 
 
 def _source_blocks(source_text):
+    """The numbered sources. "Table 5 (continued)" gets the name of the table it continues."""
+    blocks = _numbered(source_text)
+    names = [_title(b.split("\n", 1)[0]) for b in blocks]
+    for i, name in enumerate(names):
+        m = re.match(r"(?i)\s*(table\s+[\w.-]+).*\bcont(?:inued|'?d|\.)", name)
+        whole = m and next((n for n in names if n.lower().startswith(m.group(1).lower()) and not re.search(r"(?i)\bcont", n)), "")
+        if whole:
+            head, _, rest = blocks[i].partition("\n")
+            blocks[i] = head[:len(head) - len(name)] + whole + "\n" + rest
+    return blocks
+
+
+def _numbered(source_text):
     return [b for b in re.split(r"\n\n(?=\[\d+\] |ARITHMETIC HELP)", source_text) if re.match(r"\[\d+\] ", b)]
 
 
@@ -731,7 +749,9 @@ def wrong_column_numbers(answer, source_text, question):
         free |= {abs(v) for v, _, _ in _numbers(source_text.split("ARITHMETIC HELP", 1)[1])}
     free |= {c.lower() for c in _CODE.findall(question + "\n" + "\n".join(prose))}
     fit = lambda s: _fit(asked, s[1] | s[3])
-    bad, body = [], _answer_body(answer)
+    # "for schedule 40", "on class 300" say which row is meant; they are not the value given.
+    body = re.sub(r"(?i)\b(?:sch(?:edule)?|class)\.?\s*\d+s?\b|\b\d{3,4}\s?#", " ", _answer_body(answer))
+    bad = []
     # The text excuses a value only in the same unit: "1 mm per meter" says nothing about a tolerance of 1 %.
     said, mine = {}, {abs(v) for v, _, _ in _numbers(_frac(question))}
     for v, u in _measured("\n".join(prose)):
@@ -997,7 +1017,7 @@ def excluded(source_text, question):
         return m.group(0)
     for w in re.findall(r"\bun([a-z]{5,})\b", question.lower()):  # "uninsulated", when the table says "insulated"
         cells = " ".join(v.lower() for b in _source_blocks(source_text) for _, v in _cells(b))
-        if re.search(r"\b%s\b" % w, cells) and not re.search(r"\b(?:un|not |non-?)%s\b" % w, cells):
+        if re.search(r"\b%s\b" % w, cells) and (not re.search(r"\b(?:un|not |non-?)%s\b" % w, cells) or not re.search(r"Row that matches[^\n]*\n[^\n]*\b(?:un|not |non-?)%s\b" % w, source_text.lower().replace("row that", "Row that"))):
             return "un" + w
     for m in re.finditer(r"\b(?:not|non|no|without)[ -]+(?:for |an? |the )?([a-z]{4,})", question.lower()):
         for b in _source_blocks(source_text):
@@ -1139,8 +1159,8 @@ def misused_rules(answer, source_text, question):
     return missed, wrongly
 
 
-_MEASURES = {"mm", "m", "cm", "inch", "ft", "h", "min", "sec", "nm", "c", "f", "%", "micron", "bar", "psi", "kg", "kn", "mpa", "kpa"}
-_MORE_UNITS = {"percent": "%", "seconds": "sec", "second": "sec", "s": "sec", "minutes": "min", "feet": "ft", "foot": "ft"}
+_MEASURES = {"mm", "m", "cm", "inch", "ft", "h", "min", "sec", "nm", "c", "f", "%", "micron", "bar", "psi", "kg", "kn", "mpa", "kpa", "ppm", "volt", "rpm"}
+_MORE_UNITS = {"volts": "volt", "percent": "%", "seconds": "sec", "second": "sec", "s": "sec", "minutes": "min", "feet": "ft", "foot": "ft"}
 
 
 def _measure(word):

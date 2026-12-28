@@ -600,3 +600,32 @@ def test_two_sizes_in_one_question_are_not_mixed_up():
 def test_uninsulated_is_not_insulated():
     t = chunk(table(("Surface", "DFT (microns)"), ("Insulated", "150"), ("Bare", "250")), "Painting")
     assert not shown("The DFT is 150 microns [1].", "DFT for uninsulated surface?", [t])
+
+
+GASKET = chunk(table(("Flange class", "Service", "Gasket type", "Thickness (mm)"), ("150", "Water", "Rubber", "3.0"), ("150", "Hydrocarbon", "Spiral wound", "4.5"),
+                     ("300", "Hydrocarbon", "Spiral wound", "4.5"), ("600", "Steam", "Ring joint", "8.0")), "Gasket selection")
+SPLIT = [chunk(table(("NPS", "Schedule", "Wall thickness (mm)"), ("4", "40", "6.02"), ("6", "40", "7.11")), "Table 5 Pipe wall"),
+         chunk(table(("NPS", "Schedule", "Wall thickness (mm)"), ("6", "80", "10.97"), ("8", "40", "8.18")), "Table 5 (continued)")]
+ELBOW = chunk(table(("NPS", "Long radius 90 deg (mm)", "Short radius 90 deg (mm)"), ("4", "152", "102"), ("6", "229", "152")), "Elbows")
+ROAD = chunk(table(("Location", "Headroom (m)", "Width (m)"), ("Main road", "6.0", "8.0"), ("Secondary road", "5.0", "6.0")), "Clearances")
+FLUSH = chunk("Lines shall be flushed with water at a velocity of at least 3 m/s for 15 minutes. Chloride content shall not exceed 50 ppm.", "Flushing", "text")
+PAINT = chunk(table(("Surface", "DFT (micron)"), ("Insulated", "150"), ("Non-insulated", "250")), "Painting")
+
+
+@pytest.mark.parametrize("answer,q,src,ok", [
+    ("Use a rubber gasket [1].", "Which gasket type for class 150 water service?", [GASKET], True),
+    ("Use a spiral wound gasket [1].", "Which gasket type for class 150 water service?", [GASKET], False),
+    ("It is 4.5 mm [1].", "Gasket thickness for class 150 hydrocarbon service?", [GASKET], True),
+    ("It is 3.0 mm [1].", "Gasket thickness for class 150 hydrocarbon service?", [GASKET], False),
+    ("It is 7.11 mm [1].", "What is the wall thickness of 6 inch pipe?", SPLIT, False),
+    ("It is 7.11 mm for schedule 40 and 10.97 mm for schedule 80 [1][2].", "What is the wall thickness of 6 inch pipe?", SPLIT, True),
+    ("It is 10.97 mm [2].", "What is the wall thickness of 6 inch sch 80 pipe?", SPLIT, True),
+    ("It is 102 mm [1].", "Long radius elbow dimension for 4 inch pipe?", [ELBOW], False),
+    ("It is 152 mm [1].", "Long radius elbow dimension for 4 inch pipe?", [ELBOW], True),
+    ("It is 5.0 m [1].", "How wide should a secondary road be?", [ROAD], False),
+    ("It is 6.0 m [1].", "How wide should a secondary road be?", [ROAD], True),
+    ("Flush for 50 minutes [1].", "How long should lines be flushed?", [FLUSH], False),
+    ("Flush for 15 minutes [1].", "How long should lines be flushed?", [FLUSH], True),
+    ("It is 150 microns [1].", "DFT for uninsulated surface?", [PAINT], False)])
+def test_leftovers_of_the_last_review(answer, q, src, ok):
+    assert shown(answer, q, src) is ok
