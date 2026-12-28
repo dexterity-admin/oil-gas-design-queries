@@ -501,8 +501,8 @@ _KINDS = {_word(w) for w in (_QUANTITY | _SIDES) - {"size", "grade", "rating"}} 
 
 
 def _fit(asked, words):
-    """Words that were asked for, minus one when the column is about a quantity nobody asked for (a tolerance)."""
-    return len(asked & words) - bool((words & _KINDS) - asked)
+    """Words that were asked for, less two when the column is about a quantity nobody asked for (a tolerance)."""
+    return len(asked & words) - 2 * bool((words & _KINDS) - asked)
 
 
 def _title(head_line):
