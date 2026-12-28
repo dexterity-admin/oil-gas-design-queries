@@ -27,7 +27,7 @@ def mat(name, color, metal=0.0, rough=.4, glass=0.0, glow=0.0, coat=0.0):
 
 TEAL = mat("teal", "#1f7d8a", .15, .32, coat=.6); DEEP = mat("deep", "#12474f", .2, .35, coat=.5)
 STEEL = mat("steel", "#b9c4c6", 1, .28); IRON = mat("iron", "#59676b", 1, .42); BOLT = mat("bolt", "#d8dfe0", 1, .22)
-AMBER = mat("amber", "#f39a24", .1, .3, coat=.8); LIQ = mat("liquid", "#ff9a1f", 0, .2, glow=3.2 if dark else 1.5)
+AMBER = mat("amber", "#f39a24", .1, .3, coat=.8); LIQ = mat("liquid", "#ff7a00", 0, .25, glow=1.15 if dark else .55)
 GLASS = mat("glass", "#dff6f8", 0, .03, glass=1); CLAD = mat("clad", "#dfe7e8", .9, .36); PAPER = mat("paper", "#f4f7f5", 0, .7)
 INK = mat("ink", "#5b7d83", 0, .8); MARK = mat("mark", "#ffb545", 0, .5, glow=1.8 if on else 0); CONC = mat("conc", "#6d8286" if dark else "#a9bcbf", 0, .85)
 
@@ -174,7 +174,7 @@ else:  # the progress line: a straight glass run with a valve after each step
     light("AREA", (-9, -9, 12), 2600, "#fff0da", 9); light("AREA", (12, 6, 9), 1800, "#7fe0ee", 9)
 
 R = S.render; R.engine = "CYCLES"; R.film_transparent = True; S.cycles.film_transparent_glass = True; S.cycles.film_transparent_roughness = .1
-S.cycles.device = "CPU"; S.cycles.samples = 24 if preview else 160; S.cycles.use_denoising = True; S.cycles.max_bounces = 10; S.cycles.transmission_bounces = 8
-S.view_settings.view_transform = "AgX"; S.view_settings.look = "AgX - Medium High Contrast"
+S.cycles.device = "CPU"; S.cycles.samples = 24 if preview else 96; S.cycles.use_adaptive_sampling = True; S.cycles.adaptive_threshold = .03; S.cycles.use_denoising = True; S.cycles.max_bounces = 7; S.cycles.transmission_bounces = 6; S.cycles.use_persistent_data = False
+S.view_settings.view_transform = "AgX"; S.view_settings.look = "AgX - Punchy"
 R.image_settings.file_format = "PNG"; R.image_settings.color_mode = "RGBA"; R.filepath = out; R.resolution_percentage = 100
 bpy.ops.render.render(write_still=True)
