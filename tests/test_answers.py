@@ -492,3 +492,56 @@ def test_the_value_of_another_material_is_not_shown_as_a_condition():
     t = chunk(table(("NPS", "Carbon steel", "Stainless steel"), ("Up to 4", "0.82 mm", "0.77 mm"), ("Over 4 to 8", "1.62 mm", "1.35 mm")), "Outside diameter tolerance")
     hit = g.direct_value("Outside diameter tolerance for NPS 6 stainless steel pipe?", [t])
     assert hit[0] == "1.35 mm" and "1.62" not in hit[2]
+
+
+# ---------- third review ----------
+BANDS = chunk(table(("Temperature (C)", "Allowable stress (MPa)"), ("Up to 100", "138"), ("101 to 200", "129"), ("201 to 300", "118")), "Allowable stress")
+ENDS = chunk(table(("Temperature", "Allowable stress (MPa)"), ("-29 C to 100 C", "138"), ("101 C to 200 C", "129"), ("201 C - 300 C", "118")), "Allowable stress")
+LOCATION = chunk(table(("Location class", "Design factor"), ("1", "0.72"), ("2", "0.60"), ("3", "0.50"), ("4", "0.40")), "Design factor")
+RATED = chunk(table(("Bolt size", "Flange rating", "Torque (Nm)"), ("M20", "150", "190"), ("M20", "300", "215"), ("M24", "300", "370")), "Torque")
+RATED2 = chunk(table(("Bolt size", "Flange rating", "Torque (Nm)"), ("M20", "150", "190"), ("M24", "300", "370")), "Torque")
+PIPES = chunk(table(("NPS", "DN", "OD (mm)", "Weight (kg/m)"), ("4", "100", "114.3", "16.07"), ("6", "150", "168.3", "28.26"), ("8", "200", "219.1", "42.55")), "Pipe dimensions")
+ODD = chunk(table(("Item", "Kv", "Allowable force (N)"), ("a", "150", "1000"), ("b", "300", "2000")), "Nozzles")
+
+
+@pytest.mark.parametrize("answer,q,src,ok", [
+    ("It is 138 MPa [1].", "Allowable stress - 200 C?", BANDS, False),
+    ("It is 129 MPa [1].", "Allowable stress at 200 C?", BANDS, True),
+    ("It is 8 mm [1].", "Shell thickness for tank diameter 40 m?", SHELL, True),
+    ("It is 6 mm [1].", "Shell thickness for tank diameter 40000 mm?", SHELL, False),
+    ("The design factor is 0.72 [1].", "What is the design factor for location class 2?", LOCATION, False),
+    ("The design factor is 0.60 [1].", "What is the design factor for location class 2?", LOCATION, True),
+    ("Hold for 48 hours [1].", "Hold time for tank diameter not exceeding 15 m?", TANK, False),
+    ("Hold for 24 hours [1].", "Hold time for tank diameter not exceeding 15 m?", TANK, True),
+    ("Hold for 24 hours [1].", "Hold time for a tank not more than 15 m diameter?", TANK, True),
+    ("PWHT is required [1].", "Is PWHT required for thickness not exceeding 19 mm?", PWHT, False),
+    ("It is 190 Nm [1].", "Torque for M20 bolts on class 300 flange?", RATED2, False),
+    ("It is 190 Nm [1].", "Torque for M20 bolts on class 300 flange?", RATED, False),
+    ("It is 215 Nm [1].", "Torque for M20 bolts on class 300 flange?", RATED, True),
+    ("It is 215 Nm [1].", "Torque for M20 bolts on 300# flange?", RATED, True),
+    ("It is 138 MPa [1].", "Allowable stress at 150 C?", ENDS, False),
+    ("It is 129 MPa [1].", "Allowable stress at 150 C?", ENDS, True),
+    ("It is 118 MPa [1].", "Allowable stress at 250 C?", ENDS, True),
+    ("It is 180 Nm [1].", "Highest torque for M20 bolts?", SIDES, False),
+    ("It is 28.26 kg/m [1].", "Weight of 100 mm pipe?", PIPES, False),
+    ("It is NPS 4 [1].", "What is the NPS of pipe with OD 168.3 mm?", PIPES, False),
+    ("It is NPS 6 [1].", "What is the NPS of pipe with OD 168.3 mm?", PIPES, True),
+    ("It is 114.3 mm [1].", "What is the OD of DN 100 pipe?", PIPES, True),
+    ("It is 1000 N [1].", "Allowable force for class 300 nozzle?", ODD, False)])
+def test_every_number_of_the_question_must_fit_the_row(answer, q, src, ok):
+    assert shown(answer, q, [src]) is ok
+
+
+def test_code_does_not_guess_a_sign():
+    assert g.direct_value("Allowable stress - 200 C?", [BANDS]) is None
+    assert g.direct_value("What is the design factor for location class 2?", [LOCATION])[0] == "0.60"
+
+
+def test_a_percent_rule_needs_its_condition():
+    rule = chunk("Spans shall be reduced by 25 percent where valves are present within the span. Supports shall be located near valves.", "6.1 PIPE SUPPORT SPACING", "text")
+    q = "What is the maximum support span for 6 inch pipe?"
+    span = chunk(table(("Pipe size (inch)", "Maximum span (m)"), ("4", "4.3"), ("6", "5.2")), "6.1 PIPE SUPPORT SPACING")
+    assert shown("It is 5.2 m [1].", q, [span, rule])
+    assert not shown("It is 3.9 m [1].", q, [span, rule])
+    rule = chunk("Spans shall be reduced by 25 percent where valves are present within the span.", "6.1 PIPE SUPPORT SPACING", "text")
+    assert shown("It is 3.9 m [1].", "What is the maximum support span for 6 inch pipe with a valve?", [span, rule])

@@ -54,7 +54,20 @@ def signs(text):
                   lambda m: " " + (m.group(1) or m.group(2) or m.group(3))[0].upper(), text)
     text = re.sub(r"(?i)\bfahrenheit\b", "F", text)
     text = re.sub(r"(^|[^\d\s.)])(\s*)\u2212\s*(?=\d)", r"\1\2-", text)
-    return re.sub(r"(?i)(^|[^\d\s.)])(\s*)[\u2013-]\s*(?=\d+(?:\.\d+)?\s*[cf]\b)", r"\1\2-", text)
+    text = re.sub(r"(?i)(^|[\s(])\u2013(?=\d+(?:\.\d+)?\s*[cf]\b)", r"\1-", text)
+    # A dash with spaces is a minus only after a word that needs a number: "at - 40 C", not "stress - 200 C".
+    return re.sub(r"(?i)\b(at|of|below|above|to|than|under|over|for)\s+[\u2013-]\s+(?=\d+(?:\.\d+)?\s*[cf]\b)", r"\1 -", text)
+
+
+def unclear_sign(question):
+    """"Allowable stress - 200 C": a dash or a minus? Nobody can tell, so no value is looked up."""
+    return bool(re.search(r"(?i)[a-z)]\s+[\u2013-]\s+\d+(?:\.\d+)?\s*[cf]\b", re.sub(r"(?i)\d\s*[cf]\s+[\u2013-]\s+\d", "", signs(question))))
+
+
+def bounds(question):
+    """"not exceeding 15 m", "not more than 15 m" -> "up to 15 m"; "not less than 15 m" -> "at least 15 m"."""
+    question = re.sub(r"(?i)\b(?:not|no)\s+(?:be\s+)?(?:exceeding|exceed|more than|greater than|larger than|above|over)\b", "up to", question)
+    return re.sub(r"(?i)\b(?:not|no)\s+(?:be\s+)?(?:less than|smaller than|below|under)\b", "at least", question)
 
 
 def _frac(text):
@@ -64,7 +77,7 @@ def _frac(text):
     text = re.sub(r"(?<![\d./])(?:(\d+)[ -])?(\d{1,2})/(\d{1,2})(?![\d/.])",
                   lambda m: dec(m.group(1), int(m.group(2)) / int(m.group(3))) if 0 < int(m.group(2)) < int(m.group(3)) else m.group(0), text)
     text = re.sub(r"(?:(?<![\d.])(\d+)\s?)?([%s])" % "".join(_FRACS), lambda m: dec(m.group(1), _FRACS[m.group(2)]), text)
-    return signs(re.sub(r"(\d)(to|and)\b", r"\1 \2", text))
+    return signs(bounds(re.sub(r"(\d)(to|and)\b", r"\1 \2", text)))
 
 
 def _upright(rows):
@@ -161,7 +174,8 @@ def _range(cell):
     c = re.sub(r"\s+", " ", _frac(cell).lower().strip())
     n = r"((?:-|minus )?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
     tail = r"\s*([a-z°#%\"µ]*)$"
-    m = re.fullmatch(r"(?:over|above|>)\s*" + n + r"\s*(?:to|-|–|—)\s*" + n + tail, c)
+    both = r"(?:\s*(?:°\s*)?(?:c|f|mm|cm|m|inch|in|bar|psi|\"))?"
+    m = re.fullmatch(r"(?:over|above|>)\s*" + n + both + r"\s*(?:to|-|–|—)\s*" + n + tail, c)
     if m:  # "Over 4 to 8": more than 4, up to and including 8
         a, b = _num(m.group(1)), _num(m.group(2))
         return (lambda v, a=a, b=b: a < v <= b), _unit(m.group(3))
@@ -174,7 +188,7 @@ def _range(cell):
     if m:
         a = _num(m.group(1))
         return (lambda v, a=a: v >= a), _unit(m.group(2))
-    m = re.fullmatch(n + r"\s*(?:to|-|–|—)\s*" + n + tail, c)
+    m = re.fullmatch(n + both + r"\s*(?:to|-|–|—)\s*" + n + tail, c)
     if m:
         a, b = _num(m.group(1)), _num(m.group(2))
         return (lambda v, a=a, b=b: a <= v <= b), _unit(m.group(3))
@@ -238,8 +252,11 @@ def foreign_unit(question, head, body, keys):
     given = _measured(_frac(question))
     own = {i: _column_measures(head[i], [r[i] for r in body]) | ({"inch"} if re.search(r"(?i)\bnps\b", head[i]) else set())
            for i in range(len(head))}
-    have = set().union(*own.values())
+    have = set().union(*(own[i] for i in keys))
+    cells = {(i, abs(_num(x))) for r in body for i, c in enumerate(r) for x in re.findall(NUM, _frac(c))}
     for v, u in given:
+        if any(u in own[i] and (i, v) in cells for i in own):
+            continue  # "the pipe with OD 60.3 mm": looked up the other way round
         kind = next((k for k in _ALIKE if u in k), set())
         if u not in have and any(own[i] & kind and not any(g in own[i] for _, g in given) for i in keys):
             return "%g %s" % (v, u.upper() if u in "cf" else u)
@@ -250,12 +267,13 @@ def _marks(text):
     """{(kind, value)}: "sch 80", "SCH80" and "schedule 80" are one thing, and so are "class 300", "CL300" and "300#"."""
     low = text.lower()
     out = {("schedule", v) for v in re.findall(r"\bsch(?:edule)?\.?\s*(?:no\.?\s*)?(\d+s?|std|xs|xxs)\b", low)}
-    return out | {("class", a or b) for a, b in re.findall(r"\b(?:class|cl)\.?\s*(\d{3,4})\b|\b(\d{3,4})\s?(?:#|lbs?\b)", low)}
+    return out | {("class", a or b) for a, b in re.findall(r"\b(?:class|cl|rating)\.?\s*(\d{1,4})\b|\b(\d{3,4})\s?(?:#|lbs?\b)", low)}
 
 
 def _sized(header):
     """A column headed NPS, NB, DN, Schedule or Class names a size: a row is chosen by it even when it holds bare numbers."""
-    return not re.search(r"\d", header) and bool(set(re.findall(r"[a-z]+", header.lower())) & {"nps", "nb", "dn", "schedule", "sch", "class"})
+    return not re.search(r"\d", header) and bool(set(re.findall(r"[a-z]+", header.lower())) & {"nps", "nb", "dn", "schedule", "sch", "class"}
+                                                     or re.search(r"(?i)^\s*rating\s*$|flange rating", header))
 
 
 def _cell_match(cell, label, qtokens, qnums):
@@ -265,9 +283,9 @@ def _cell_match(cell, label, qtokens, qnums):
     c = _frac(cell.strip())
     if not c:
         return 0
-    named = re.search(r"(?i)\b(sch(?:edule)?|class)\b", label)
+    named = re.search(r"(?i)\b(sch(?:edule)?|class)\b|^\s*rating\s*$|flange rating", label)
     bare = re.fullmatch(r"\d+s?|std|xs|xxs", c.lower())
-    mine = _marks(c) if not bare else {("class" if named.group(1).lower() == "class" else "schedule", c.lower())} if named else set()
+    mine = _marks(c) if not bare else {("schedule" if (named.group(1) or "").lower().startswith("sch") else "class", c.lower())} if named else set()
     if len(mine) == 1 and (bare or re.fullmatch(r"(?i)(?:sch(?:edule)?|class|cl)?\.?\s*\d+\s?(?:s|#|lbs?)?", c)):
         said = {m for m in _marks(" ".join(qtokens)) if m[0] == next(iter(mine))[0]}
         return 0 if not said else 2 if mine & said else None
@@ -320,11 +338,14 @@ def _spanned(question, head, body, keys):
     """The rows an open-ended question reaches: "above 10 m" takes in "Up to 15" as well as "Above 15".
     Empty when it reaches one row only, or names no such bound."""
     qtokens, qnums = _tokens(question), _query_numbers(question)
-    bounds = []
-    for m in re.finditer(r"\b(?:(%s)|(%s))\s*(%s)(?!\s*(?:to|-|\u2013)\s*\d)" % (_GT, _LT, NUM), question.lower()):
-        bounds.append((_num(m.group(3)), 1 if m.group(1) else -1))
+    ends = []
+    for m in re.finditer(r"\b(?:(%s|at least)|(%s|up to|upto))\s*(%s)(?!\s*(?:to|-|\u2013)\s*\d)" % (_GT, _LT, NUM), question.lower()):
+        ends.append((_num(m.group(3)), 1 if m.group(1) else -1))
     reached = set()
-    for v, way in bounds:
+    for i, r in enumerate(body) if re.search(r"(?i)\b(?:at least|up ?to)\s*\d", question) and ends else ():
+        if None not in (res := [_cell_match(r[k], head[k], qtokens, qnums) for k in keys]) and max(res, default=0) >= 2:
+            reached.add(i)  # "up to 15" and "at least 15" take in 15 itself
+    for v, way in ends:
         limits = {v} | {_num(x) for r in body for i in keys for x in re.findall(NUM, _frac(r[i])) if (_num(x) - v) * way > 0}
         for limit in limits:
             if len(reached) == len(body):
@@ -764,7 +785,8 @@ def some_of_several(answer, source_text, question):
 
 def _sides(text):
     low = re.sub(r"\d\s*min\b|\(\s*min\s*\)", " ", text.lower())
-    return {("side", k) for k in ("max", "min") if re.search(r"\b%s(?:imum)?\b" % k, low)} | _marks(text)
+    also = {"max": "highest|greatest|largest", "min": "lowest|smallest|least(?<!at least)"}
+    return {("side", k) for k in ("max", "min") if re.search(r"\b(?:%s(?:imum)?|%s)\b" % (k, also[k]), low)} | _marks(text)
 
 
 def _other_side(said, source_text, question, mine):
@@ -783,7 +805,7 @@ def _other_side(said, source_text, question, mine):
     return bad
 
 
-def two_documents(answer, source_text):
+def two_documents(answer, source_text, question):
     """The same table in two documents (or two revisions) with different values, and the answer gives only one."""
     said, seen, bad = {abs(v): raw for v, _, raw in _numbers(_frac(_answer_body(answer)))}, [], []
     name = lambda h: frozenset(_content(h)) | frozenset(_sides(h))
@@ -792,14 +814,55 @@ def two_documents(answer, source_text):
             head = b.split("\n", 1)[0]
             row = _cells(b.split("Row that matches the question:\n", 1)[1].split("\n", 1)[0])
             seen.append((head, frozenset(_content(_title(head))), {name(h): {abs(v) for v, _, _ in _numbers(_frac(c))} for h, c in row}))
-    for i, (_, title, one) in enumerate(seen):
-        for _, title2, two in seen[i + 1:]:
-            if title != title2 or set(one) != set(two):
-                continue
-            for h in one:
+    for i, (head, title, one) in enumerate(seen):
+        for head2, title2, two in seen[i + 1:]:
+            own, own2 = _content(head) - _content(head2), _content(head2) - _content(head)
+            if title != title2 or _content(question) & (own ^ own2):
+                continue  # other tables, or the question names one of the documents (the GRP standard)
+            for h in set(one) & set(two):
                 both = one[h] | two[h]
                 if one[h] != two[h] and both & set(said) and not both <= set(said):
                     bad += [said[v] for v in both if v in said and said[v] not in bad]
+    return bad
+
+
+def unplaced(answer, source_text, question):
+    """Values from a table row that does not account for every number in the question. Whatever the reason the matcher
+    did not see it (a heading it does not know, a unit written another way), a row that says nothing about the class 300
+    or the 150 C that was asked for cannot be the answer."""
+    plain = re.sub(r"(?i)\b(?:api|asme|astm|iso|en|is|bs|din|ansi|awwa|nace|section|clause|table|figure|appendix|para|rev|revision)\.?\s*[a-z]?\d[\d.]*", " ", question)
+    asked = {abs(v) for v, _, _ in _numbers(_frac(plain))}
+    if not asked:
+        return []
+    rows, prose, sums = [], set(), {}
+    for b in _source_blocks(source_text):
+        lines = [_cells(ln) for ln in b.splitlines() if ln.startswith("- ")]
+        lines = [r for r in lines if r]
+        if not lines:
+            prose |= {abs(v) for v, _, _ in _numbers(_frac(b))}
+        inside = {_num(x) for r in lines for _, c in r for x in re.findall(NUM, _frac(c))}
+        several = b.split(SEVERAL, 1)[1].split("\nOther rows", 1)[0] if SEVERAL in b else ""
+        chosen = [_cells(ln) for ln in several.splitlines() if ln.startswith("- ")]  # an open-ended question reached these
+        rows += [(r, None if r in chosen else inside) for r in lines]
+    for _, value, base, _ in rules(source_text, question):
+        sums.setdefault(value, set()).add(base)
+
+    def covers(cell, v):
+        if any(abs(_num(x) - v) < 1e-9 for x in re.findall(NUM, _frac(cell))):
+            return True
+        test = _range(cell)[0] or _range(re.split(r"\s+[-\u2013\u2014]\s+(?=\D)|,\s", cell)[0])[0] or _range(re.sub(r"\s*\(.*?\)\s*$", "", cell))[0]
+        return bool(test) and any(test(x) for x in (v, -v))
+
+    bad = []
+    for v, _, raw in _numbers(_frac(_answer_body(answer))):
+        v = abs(v)
+        if v in asked or v in prose or raw in bad:
+            continue
+        want = {v} | sums.get(v, set())
+        homes = [(r, inside) for r, inside in rows if any(_num(x) in want for _, c in r for x in re.findall(NUM, _frac(c)))]
+        if homes and not any(inside is None or all(any(covers(c, q) or covers(h, q) for h, c in r) or (q in prose and q not in inside) for q in asked)
+                             for r, inside in homes):
+            bad.append(raw)
     return bad
 
 
@@ -809,7 +872,7 @@ def excluded(source_text, question):
     m = re.search(r"\b(?:except(?:ing)?|excluding|other than|apart from|besides)\b.*", question, re.I)
     if m:
         return m.group(0)
-    for m in re.finditer(r"\b(?:not|non)[ -]+(?:for |an? |the )?([a-z]{4,})", question.lower()):
+    for m in re.finditer(r"\b(?:not|non|no|without)[ -]+(?:for |an? |the )?([a-z]{4,})", question.lower()):
         for b in _source_blocks(source_text):
             if "Row that matches the question:\n- " in b:
                 row = b.split("Row that matches the question:\n", 1)[1].split("\n", 1)[0]
@@ -919,6 +982,9 @@ def rules(source_text, question):
         for s in re.split(r"(?<=[.;])\s+", re.sub(r"\s+", " ", home)):
             if key not in s and not re.search(r"(?:percent|%)", s):
                 usual |= _content(s)
+        for b in _source_blocks(source_text):
+            if any(abs(v) == float(base) for _, c in _cells(b) for v, _, _ in _numbers(_frac(c))):
+                usual |= _content(" ".join([_title(b.split("\n", 1)[0])] + [h for h, _ in _cells(b)]))
         out.append((sent, float(value), float(base), bool(asked & (_content(sent) - usual))))
     return out
 
@@ -1019,6 +1085,8 @@ def direct_value(question, chunks):
     """(value, column, row text, chunk index) when one table cell answers the question and EVERY word and number of the
     question is accounted for by that cell's row, column and heading. Anything left over means None: the model
     answers and is checked. ("20 m high tank" is not "20 m diameter tank".)"""
+    if unclear_sign(question) or excluded("", question):
+        return None
     fq = _frac(question)
     qtokens, qnums = _tokens(fq), _query_numbers(fq)
     question = re.sub(r"(?i)\bmax\b\.?", "maximum", re.sub(r"(?i)(?<!\d)(?<!\d )\bmin\b\.?", "minimum", question))
@@ -1091,7 +1159,7 @@ def _shape(item):
 def followup(question, before):
     """"What about M24?" after a question on M20 -> the full question, without the model.
     Returns (question or None, [choices when it could mean more than one thing])."""
-    question, before = signs(question).strip(), signs(before)
+    question, before = signs(bounds(question)).strip(), signs(bounds(before))
     lead = _ASIDE.match(question)
     if not lead:
         return None, []
@@ -1113,8 +1181,8 @@ def followup(question, before):
                 old = s.group(0).strip()
                 if o.count(old) == 1:
                     # "above 15 m", then "and for a 10 m tank?": the new size is that size, not everything above it.
-                    bound = re.search(r"\b(?:%s|%s)\s+%s" % (_GT, _LT, re.escape(old)), o, re.I)
-                    same = bound and re.search(r"\b(?:%s|%s)\s*%s" % (_GT, _LT, re.escape(it)), rest, re.I)
+                    bound = re.search(r"\b(?:%s|%s|up to|at least)\s+%s" % (_GT, _LT, re.escape(old)), o, re.I)
+                    same = bound and re.search(r"\b(?:%s|%s|up to|at least)\s*%s" % (_GT, _LT, re.escape(it)), rest, re.I)
                     grown.append(o.replace(bound.group(0) if bound and not same else old, it))
         options = grown
     options = list(dict.fromkeys(options))
