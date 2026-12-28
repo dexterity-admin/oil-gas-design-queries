@@ -192,9 +192,9 @@ Owner's rule: under 1 GB. Peak of the runner on a GitHub Linux runner, 68 test q
 | Model | Peak MB | Right | Wrong shown |
 |---|---|---|---|
 | Qwen2.5 1.5B Q4_K_M, context 8192 (before) | 1397 | 64 | 0 |
-| **Qwen2.5 1.5B IQ4_XS, context 3072, 8-bit conversation memory (now)** | 1004 | 66 | 0 |
+| Qwen2.5 1.5B IQ4_XS, context 3072, 8-bit conversation memory | 1004 | 66 | 0 |
 | the same, word table at 4 bits (own file, must be hosted) | 947 | 65 | 0 |
-| Qwen2.5 1.5B Q3_K_M, word table at 4 bits (own file) | 879 | 64 | 0 |
+| **Qwen2.5 1.5B Q3_K_M, word table at 4 bits (now)** | 879 | 64 | 0 |
 | Qwen2.5 1.5B IQ3_M, word table at 4 bits (own file) | 833 | 60 | 0 |
 | Llama 3.2 1B Q4_K_M | 933 | 57 | 0 |
 | LFM2.5 1.2B Q4_K_M | 796 | 55 | 2 |
@@ -202,6 +202,9 @@ Owner's rule: under 1 GB. Peak of the runner on a GitHub Linux runner, 68 test q
 | Granite 4.0 H 1B Q4_K_M | 1355 | 62 | 2 |
 | Qwen2.5 0.5B Q8 | 767 | 49 | 4 |
 | Qwen3.5 0.8B Q4_K_M | 761 | 37 | 1 |
+
+The shipped file is built, tested and uploaded by `.github/workflows/model-file.yml` as the pre-release `model-qwen2.5-1.5b-q3km-e4`. Never delete
+that release: installed apps download from it. To change the model, use a new tag, then `desktop/models.json`.
 
 The scores move by one or two questions between runs. Only 137 MB is the runner's own; the rest is the model file, mapped, which
 Windows can take back. `LOCAL_PROMPT_CHARS` keeps every prompt inside the smaller context; the longest real one was about 1300 tokens.
@@ -225,7 +228,7 @@ These are the reasons this handover exists. Each one needs a machine that can do
 - **Wrong column (now checked: `wrong_column_numbers`, `table_fit`).** The matcher used to pick rows, not columns. On the real pipe guide the model twice took the value from the wrong column (stainless instead of carbon steel; the wrong material in a sideways table) and nothing flagged it. Next deterministic step: when the question names exactly one column header ("carbon steel", "-29 C"), say "Value that answers the question" for that column only, as is already done for temperature-range headers.
 - **Page view blocked while a big PDF is read (fixed in this change).** Indexing held the PyMuPDF lock for a whole document, so every citation page image in the app hung for the 45 minutes the scanned book takes. `parse_pdf` now lets go of the lock between pages; on the real PC a page image now comes back in 0.6 s while the book is being read.
 - **GPU check leaves no reason.** On the GT 710 the GPU test fails (`ErrorDeviceLost`) and `settings.json` records `gpu_s: null` with no note, so nobody can tell later why the CPU was chosen.
-- **Data folders follow `%LOCALAPPDATA%`.** Both programs keep the model (0.9 GB), index and page cache under the user's profile on C:. They can be moved only with environment variables (`DATA_DIR`, `LIBRARY_DIR` for the Library, `DEXMENTOR_HOME` for the engineer app); the installers do not ask.
+- **Data folders follow `%LOCALAPPDATA%`.** Both programs keep the model (0.7 GB), index and page cache under the user's profile on C:. They can be moved only with environment variables (`DATA_DIR`, `LIBRARY_DIR` for the Library, `DEXMENTOR_HOME` for the engineer app); the installers do not ask.
 - **Admin PIN also applies on the server PC.** Once a PIN is set, changes made on the server PC itself need it too (the comment in `server/config.py` says the server PC is always allowed).
 - **Drawings.** Hand-lettered drawings are not read. Only the page image helps the engineer.
 - **One eval miss.** Tanglish question "4 inch pipe with valve": the PC model answers 4.3 and does not apply the 25 percent reduction.
