@@ -83,7 +83,7 @@ jobs:
       - name: Download, load and ask through the real app exe
         shell: bash
         run: |
-          python eval/make_corpus.py evallib
+          python eval/make_corpus.py evallib --traps
           python -m server > server.log 2>&1 &
           DEXMENTOR_SERVER=http://127.0.0.1:9 ./apps/target/release/DexMentorAsk.exe --no-window &
           sleep 10
