@@ -85,7 +85,7 @@ fn show(app: &AppHandle) {
         Ok(w) => {
             let url = URL.get().cloned().unwrap_or_default();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(900)); // long enough to see the splash, short enough not to wait on it
+                std::thread::sleep(Duration::from_millis(120)); // the splash is only the first frame; nobody waits for it
                 if let Ok(u) = tauri::Url::parse(&url) {
                     let _ = w.navigate(u);
                 }

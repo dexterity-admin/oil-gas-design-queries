@@ -213,14 +213,14 @@ def prepare(messages, style="english", query=None, stage=None, local=True, answe
     if _not_covered(missing, query):
         return {"query": query, "sources": sources, "skip_model": True, "grounding": "",
                 "message": "The documents do not cover this: the library never mentions %s. The closest passages are "
-                           "listed above so you can check them, or try other words." % ", ".join('"%s"' % m for m in missing[:4])}
+                           "listed with this answer so you can check them, or try other words." % ", ".join('"%s"' % m for m in missing[:4])}
     evidence, gap = _lean_block(chunks, question + " " + query)[1:] if chunks else ([], "")
     clash = grounding.other_dimension(query, chunks) if local else None
     if local and (gap or clash):  # a small model picks the nearest row even when told there is none
         why = ("the table goes by another measurement, not by \u201c%s\u201d" % clash if clash else
                "the table about this has no entry for the %s you asked about" % gap)
         return {"query": query, "sources": sources, "skip_model": True, "grounding": "",
-                "message": "The documents do not cover this: %s. Open the sources above to check." % why}
+                "message": "The documents do not cover this: %s. Open the closest pages to check." % why}
     cell = grounding.direct_value(question, chunks) if direct and known and chunks else None
     if cell:
         value, column, row, i = cell
@@ -279,7 +279,7 @@ def verify(answer, grounding_text, question=""):
         reason = "the model gave no answer"
     return {"unverified": unverified, "other_row": row + column, "withheld": bool(reason), "refused": False, "reason": reason,
             "message": "I am not certain about this one, so I am not giving a value. My draft was held back because %s. "
-                       "Please read the page: the closest sources are listed above." % reason if reason else ""}
+                       "Please read the page: the closest pages are listed with this answer." % reason if reason else ""}
 
 
 async def answer(messages, style="english"):
@@ -324,7 +324,7 @@ async def answer(messages, style="english"):
     missing = _missing(query, chunks, said)
     if _not_covered(missing, query):
         yield {"type": "delta", "text": "The documents do not cover this: the library never mentions %s. The closest "
-               "passages are listed above so you can check them, or try other words." % ", ".join('"%s"' % m for m in missing[:4])}
+               "passages are listed with this answer so you can check them, or try other words." % ", ".join('"%s"' % m for m in missing[:4])}
         yield {"type": "done"}
         return
     # Self-hosted models get the same short, guarded prompt as the on-PC model, and Tanglish as a checked second step.

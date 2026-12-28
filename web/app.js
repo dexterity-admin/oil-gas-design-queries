@@ -10,6 +10,9 @@ const store = {
 };
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 const pad = (n) => String(n).padStart(2, '0');
+// Redraw only what changed: an unchanged part costs nothing and keeps its place, focus and handlers.
+const put = (el, html) => { if (el._html === html) return false; el._html = html; el.innerHTML = html; return true; };
+const X = '<svg viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>';
 // The thread is redrawn often while an answer is written. An entrance plays once: an element that
 // started appearing t ms ago gets a negative delay, so a redraw continues its animation instead of
 // restarting it, and after two seconds it is drawn still. Use it as the end of a class attribute:
@@ -91,19 +94,19 @@ function persist() {
 }
 function renderChats() {
   const day = 864e5, now = Date.now(); let last = '';
-  $('chatList').innerHTML = chats.map((c) => {
+  put($('chatList'), chats.map((c) => {
     const age = now - c.updated, g = age < day ? 'Today' : age < 7 * day ? 'This week' : 'Earlier';
     const head = g !== last ? `<div class="grp">${last = g}</div>` : '';
     return `${head}<div class="chat${c === current ? ' active' : ''}" data-id="${c.id}"><button class="t" title="${esc(c.title)} (double-click to rename)">${esc(c.title)}</button>` +
       '<button class="e" title="Rename this chat" aria-label="Rename this chat"><svg viewBox="0 0 20 20"><path d="M12.5 4.5l3 3L7 16H4v-3z"/></svg></button>' +
-      '<button class="x" title="Delete this chat" aria-label="Delete this chat">✕</button></div>';
-  }).join('') || '<div class="grp">Nothing logged yet</div>';
+      '<button class="x" title="Delete this chat" aria-label="Delete this chat">' + X + '</button></div>';
+  }).join('') || '<div class="grp">No saved chats yet</div>');
 }
 // Rename in place: Enter or leaving the box saves, Esc puts the old name back.
 function renameChat(row, c) {
   const box = document.createElement('input');
   box.className = 'rename'; box.value = c.title; box.maxLength = 80; box.setAttribute('aria-label', 'Chat name');
-  row.querySelector('.t').replaceWith(box); row.classList.add('editing');
+  $('chatList')._html = null; row.querySelector('.t').replaceWith(box); row.classList.add('editing');
   box.focus(); box.select();
   let done = false;
   const finish = (keep) => {
@@ -191,16 +194,27 @@ function split(content) {
 }
 
 // ---------- the thread ----------
-function pipeHtml(bot) {
-  const mm = pad(Math.floor((bot.secs || 0) / 60)) + ':' + pad((bot.secs || 0) % 60);
-  return '<div class="pipe">' + bot.stages.map((s, i) => {
-    const cls = i < bot.stage ? 'done' : i === bot.stage ? 'now' : '';
-    return (i ? `<div class="ln ${i <= bot.stage ? (i === bot.stage ? 'now' : 'done') : ''}"></div>` : '') + `<div class="st ${cls}"><i></i>${s}</div>`;
-  }).join('') + `<span class="clock">${mm}</span></div>`;
+// Progress: one line that fills towards the usual answer time of this PC. It is redrawn once a second, by the clock,
+// and not by an endless animation: those took over a third of a processor core away from the model.
+function pipeHtml(stages, stage, clock, fill = 0) {
+  return `<div class="pipe" style="--p:${fill}">` + stages.map((s, i) => `<div class="st ${i < stage ? 'done' : i === stage ? 'now' : ''}"><i></i>${s}</div>`).join('') + `<span class="clock">${clock}</span></div>`;
+}
+const usual = () => { const t = store.get('took', []).slice().sort((a, b) => a - b); return t[t.length >> 1] || 10; };
+const clockText = (secs) => `${secs} s <small>usually ${usual()} s</small>`;
+const filled = (secs) => Math.min(.94, secs / (usual() + 1)).toFixed(2);
+// "NPS: 4; DN: 100; OD (mm): 114.3" drawn as what it is: a row of a table under its headings.
+function rowHtml(e, i) {
+  const cells = e.row.split(/; (?=[^;:]+: )/).map((c) => { const k = c.indexOf(': '); return k < 0 ? ['', c] : [c.slice(0, k), c.slice(k + 2)]; });
+  return `<button class="ev" data-i="${i}" data-n="${e.n}" title="Open the page this row is on"><span class="n">${e.n}</span><span class="cells">${cells.map(([h, v]) => `<span><small>${esc(h)}</small>${esc(v)}</span>`).join('')}</span><span class="go">See it on the page</span></button>`;
+}
+// An answer read straight from one table cell: the value itself is the headline.
+function answerHtml(bot, text) {
+  const m = bot.direct && /^(.+?): \*\*(.+?)\*\* \[(\d+)\]/.exec(text);
+  return m ? `<div class="val"><span>${esc(m[1])}</span><strong>${esc(m[2])}</strong></div>` : md(text);
 }
 function hero() {
   const docs = lib?.docs || [];
-  const starts = docs.slice(0, 4).map((d, i) => `<button data-q="What does ${esc(d.name.replace(/\.[a-z]+$/i, ''))} cover?"><i>${pad(i + 1)}</i>What does ${esc(d.name.replace(/\.[a-z]+$/i, ''))} cover?</button>`).join('');
+  const starts = docs.slice(0, 3).map((d) => `<button data-q="What does ${esc(d.name.replace(/\.[a-z]+$/i, ''))} cover?">What does ${esc(d.name.replace(/\.[a-z]+$/i, ''))} cover?</button>`).join('');
   // A line of flow from the question to the highlighted page: drawn once when the page opens, then still.
   const flow = `<svg class="flow" viewBox="0 0 520 120" aria-hidden="true">
     <path class="run" pathLength="1" d="M40 62H250c8 0 12 4 12 12v6c0 8 4 12 12 12h116"/>
@@ -210,103 +224,72 @@ function hero() {
     <g class="pg" style="--d:560ms"><path d="M408 12h64l18 18v84h-82z"/><path class="hair" d="M472 12v18h18M416 96h66M448 96v18"/>
       <path class="hair" d="M418 34h40M418 44h56M418 54h50M418 76h52M418 86h34"/><rect class="hl" x="414" y="58" width="68" height="13" rx="2"/></g>
     <circle class="end" cx="398" cy="92" r="6"/><path class="tick" pathLength="1" d="M455 104l5 5 10-11"/></svg>`;
-  return `<div class="hero${enter(heroAt)}">${flow}<div class="cap">Dexterity Design Services Pvt. Ltd.</div>
+  return `<div class="hero${enter(heroAt)}">${flow}
     <h1>Ask the <em>standards</em>.<br>Check the <em>source</em>.</h1>
-    <p>Every answer is written only from your own documents. Each fact carries a numbered balloon: tap it to see the exact page, highlighted.</p>
-    <div class="dials"><div class="dial"><b>${lib ? lib.documents : '–'}</b><span>Documents</span></div>
-      <div class="dial"><b>${lib ? lib.chunks : '–'}</b><span>Sections read</span></div></div>
-    ${starts ? '<div class="cap" style="margin-bottom:8px">Start with</div><div class="starts">' + starts + '</div>' : ''}</div>`;
+    <p>Answers come only from your own documents${lib ? ` (${lib.documents} in the library, ${lib.chunks} sections read)` : ''}. The page behind each answer opens beside it, highlighted. When a value is not certain, you are told so instead of being given a number.</p>
+    ${starts ? '<h2>Start with</h2><div class="starts">' + starts + '</div>' : ''}</div>`;
 }
-function render() {
+function render(move = true) {
   const t = $('thread');
-  const turns = messages.filter((m) => m.role === 'user').length;
-  $('input').placeholder = turns ? 'Ask a follow-up…' : 'Ask about your standards and design documents…';
-  $('topicBtn').hidden = !turns;
-  if (!messages.length) { t.innerHTML = hero(); return; }
-  let html = '', qn = 0;
-  for (let idx = 0; idx < messages.length; idx += 2) {
-    const u = messages[idx], bot = messages[idx + 1] || {}; qn++;
-    const last = idx + 2 >= messages.length;
-    const { text, follow } = split(bot.content || '');
-    const q = bot.query;
-    let a = '';
-    if (bot.sources?.length) {
-      a += '<div class="refs">' + bot.sources.map((s, i) =>
-        `<button class="slip${s === activeSrc ? ' on' : ''}${enter(bot.found, 'in', i * 60)}" data-i="${idx + 1}" data-n="${s.n}"><span class="n">${s.n}</span><b>${esc(s.doc)}</b><span>${esc(s.doc_kind)} · ${esc(s.loc)}</span></button>`).join('') + '</div>';
-    }
-    const live = bot.stages && last && busy;
-    if (bot.evidence?.length && !bot.none) a += bot.evidence.map((e) => `<div class="ev"><b>ROW ON THE PAGE [${e.n}]</b>${esc(e.row)}</div>`).join('');
-    if (live) a += pipeHtml(bot) + `<div class="trace" id="liveTrace">${traceHtml(bot, true)}</div><div class="card${enter(bot.wrote)}" id="liveCard" data-i="${idx + 1}" hidden></div>`;
-    else if (text) a += `<div class="card${bot.none || bot.held ? ' none' : ''}" data-i="${idx + 1}">${bot.held ? '<div class="cap">Not certain · read the page</div>' : bot.none ? '<div class="cap">Not in the library</div>' : ''}${md(text)}</div>`;
-    if (text && !live && bot.unverified && !bot.cut) a += bot.unverified.length
-      ? `<div class="chk bad${enter(bot.at)}"><b>CHECK THE SOURCE</b>${bot.unverified.map(esc).join(', ')} ${bot.unverified.length > 1 ? 'are' : 'is'} not found in the cited documents. Do not use ${bot.unverified.length > 1 ? 'these values' : 'this value'} without checking.</div>`
-      : bot.otherRow?.length
-      ? `<div class="chk bad${enter(bot.at)}"><b>CHECK THE ROW</b>${bot.otherRow.map(esc).join(', ')} ${bot.otherRow.length > 1 ? 'come' : 'comes'} from a row of the table that does not match your question. Do not use ${bot.otherRow.length > 1 ? 'these values' : 'this value'} without checking the page.</div>`
-      : (bot.none ? '' : `<div class="stamp${enter(bot.at, 'in', 200)}" title="Every number in this answer appears in the cited sources. It does not prove the right row was used: check the highlighted page."><svg viewBox="0 0 20 20"><path pathLength="1" d="M4 10.5l4 4 8-9"/></svg><b>NUMBERS FOUND IN SOURCES</b><span>${(text.match(/\d+(?:\.\d+)?/g) || []).length} checked · confirm on the sheet</span></div>`);
-    if (text && !live && bot.english) a += `<details class="meta"><summary>English original</summary><div class="card">${md(bot.english)}</div></details>`;
-    if (bot.error) a += `<div class="err">${esc(bot.error)}</div>`;
-    if (text && !live && bot.took) a += `<details class="meta"><summary>${bot.none ? 'No answer' : 'Answered'} in ${bot.took} s · ${bot.sources?.length || 0} sources${bot.by ? ' · ' + esc(bot.by) : ''}${bot.trace?.length ? ' · how it was worked out' : ''}</summary><div class="trace">${traceHtml(bot, false)}</div></details>`;
-    if (text && last && !busy && bot.by === 'this PC' && serverLLM) a += '<button class="ghost again" data-again="1">Get a deeper answer from the office model</button>';
-    if (follow.length && last && !busy) a += '<div class="next"><div class="cap">Continue the thread</div>' + follow.map((f, i) => `<button class="${enter(bot.at, 'in', 300 + i * 60).slice(1)}">${esc(f)}</button>`).join('') + '</div>';
-    html += `<div class="turn${idx ? ' fu' : ''}${enter(u.at)}"><div class="node">Q${pad(qn)}</div>
-      <div><div class="q">${esc(u.content)}</div>${idx ? `<div class="fuTag"><b>FOLLOW-UP</b>${q && q.toLowerCase() !== u.content.toLowerCase() ? ' · read as “' + esc(q) + '”' : ''}</div>` : ''}</div>
-      <div class="a">${a}</div></div>`;
+  $('input').placeholder = messages.length ? 'Ask a follow-up…' : 'Ask about your standards…';
+  $('topicBtn').hidden = !messages.length;
+  if (!messages.length) { put(t, hero()); return; }
+  if (t.querySelector('.hero')) { t.innerHTML = ''; } t._html = null;
+  let k = 0;
+  for (let idx = 0; idx < messages.length; idx += 2, k++) { // only a turn whose content changed is drawn again
+    let el = t.children[k]; if (!el) { el = document.createElement('div'); t.append(el); }
+    const cls = 'turn' + (Date.now() - (messages[idx].at || 0) < 900 ? ' in' : ''); if (el.className !== cls) el.className = cls;
+    put(el, turnHtml(idx, k + 1));
   }
-  t.innerHTML = html;
-  paintCard();
-  t.scrollTop = t.scrollHeight;
+  while (t.children.length > k) t.lastElementChild.remove();
+  if (!move) return;
+  // Show the newest question with its answer. A long answer is shown from its beginning, not from its end.
+  const last = t.lastElementChild, top = last.getBoundingClientRect().top - t.getBoundingClientRect().top + t.scrollTop - 14;
+  t.scrollTop = Math.min(top, t.scrollHeight);
+}
+function turnHtml(idx, qn) {
+  const u = messages[idx], bot = messages[idx + 1] || {}, last = idx + 2 >= messages.length, i = idx + 1;
+  const { text, follow } = split(bot.content || ''), live = bot.stages && last && busy, doubt = bot.none || bot.held;
+  const shown = bot.direct ? text.replace(/\n+Table row:[\s\S]*$/, '') : text;
+  let a = '';
+  if (live) a += pipeHtml(bot.stages, bot.stage, clockText(bot.secs || 0), filled(bot.secs || 0)) + `<div class="doing" id="doing">${esc(bot.trace?.at(-1)?.t || '')}</div>`;
+  else if (text) {
+    const open = bot.held && (bot.evidence?.[0]?.n || bot.sources?.[0]?.n);
+    a += `<div class="card${doubt ? ' none' : ''}${enter(bot.at)}" data-i="${i}">${bot.held ? '<h3>Not certain. Read the page.</h3>' : bot.none ? '<h3>Not in the library</h3>' : ''}${answerHtml(bot, shown)}${open ? `<button class="cta" data-i="${i}" data-n="${open}">Open the page</button>` : ''}</div>`;
+  }
+  if (text && !live && bot.unverified && !bot.cut) {
+    const many = (l) => l.length > 1, these = (l) => (many(l) ? 'these values' : 'this value');
+    if (bot.unverified.length) a += `<div class="chk"><b>Check the source.</b> ${bot.unverified.map(esc).join(', ')} ${many(bot.unverified) ? 'are' : 'is'} not found in the cited documents. Do not use ${these(bot.unverified)} without checking.</div>`;
+    else if (bot.otherRow?.length) a += `<div class="chk"><b>Check the row.</b> ${bot.otherRow.map(esc).join(', ')} ${many(bot.otherRow) ? 'come' : 'comes'} from a row of the table that does not match your question. Do not use ${these(bot.otherRow)} without checking the page.</div>`;
+    else if (!doubt) {
+      const n = (shown.replace(/\[\d+\]/g, '').match(/\d+(?:\.\d+)?/g) || []).length;
+      if (n) a += `<div class="okline${enter(bot.at, 'in', 120)}" title="Every number in this answer appears in the cited sources. It does not prove the right row was used: check the highlighted page."><svg viewBox="0 0 20 20"><path pathLength="1" d="M4 10.5l4 4 8-9"/></svg>${n > 1 ? `${n} numbers` : 'Number'} checked against the sources. Confirm on the page.</div>`;
+    }
+  }
+  if (bot.error) a += `<div class="err">${esc(bot.error)}</div>`;
+  if (bot.evidence?.length && !bot.none) a += bot.evidence.map((e) => rowHtml(e, i)).join('');
+  if (bot.sources?.length) a += `<div class="refs"><h3>${doubt ? 'Closest pages' : 'Sources'}</h3>` + bot.sources.map((s) =>
+    `<button class="slip${s === activeSrc ? ' on' : ''}" data-i="${i}" data-n="${s.n}" title="${esc(s.doc)}"><span class="n">${s.n}</span><b>${esc(s.doc.replace(/\.[a-z]+$/i, ''))}</b><span>${esc(s.loc)}</span></button>`).join('') + '</div>';
+  if (text && !live && bot.english) a += `<details class="meta"><summary>English original</summary><div class="card">${md(bot.english)}</div></details>`;
+  if (text && !live && bot.took) a += `<details class="meta"><summary>${bot.none ? 'No answer' : 'Answered'} in ${bot.took} s${bot.by ? ', ' + esc(bot.by === 'this PC' ? 'on this PC' : bot.by) : ''}${bot.trace?.length ? '. How it was worked out' : ''}</summary><ol class="trace">${(bot.trace || []).map((l) => `<li>${esc(l.t)}</li>`).join('')}</ol></details>`;
+  if (text && last && !busy && bot.by === 'this PC' && serverLLM) a += '<button class="ghost again" data-again="1">Get a deeper answer from the office model</button>';
+  if (follow.length && last && !busy) a += `<div class="next"><h3>${bot.choice ? 'Choose one' : 'Ask next'}</h3>` + follow.map((f) => `<button>${esc(f)}</button>`).join('') + '</div>';
+  const q = bot.query, reread = idx && q && q.toLowerCase().replace(/\W/g, '') !== u.content.toLowerCase().replace(/\W/g, '');
+  return `<div class="node">${qn}</div><div><div class="q">${esc(u.content)}</div>${reread ? `<div class="fuTag">Read as: “${esc(q)}”</div>` : ''}</div><div class="a">${a}</div>`;
 }
 
-// ---------- live work log and the writing pen ----------
-// The work log shows what is really happening (how the question was read, what was searched,
-// which sheets are being read, any notes the model makes), line by line as it happens.
-function traceHtml(bot, live) {
-  const lines = bot.trace || [];
-  return lines.map((l, i) => `<div class="tl ${l.k || ''}${live ? enter(l.at) : ''}"><i></i><span>${esc(l.t)}</span>${live && i === lines.length - 1 ? '<b class="spin"></b>' : ''}</div>`).join('');
-}
+// ---------- what is happening now ----------
+// Every step is kept for "How it was worked out"; while working, only the newest one is shown.
 function trace(bot, t, k = '', same = false) {
   bot.trace = bot.trace || [];
-  const lastLine = bot.trace[bot.trace.length - 1];
-  if (same && lastLine && lastLine.k === k) lastLine.t = t; else bot.trace.push({ t, k, at: Date.now() });
-  const el = $('liveTrace'); if (el) { el.innerHTML = traceHtml(bot, true); $('thread').scrollTop = $('thread').scrollHeight; }
+  const prev = bot.trace[bot.trace.length - 1];
+  if (same && prev && prev.k === k) prev.t = t; else bot.trace.push({ t, k });
+  const el = $('doing'); if (el) el.textContent = t;
 }
-// Text arrives in bursts; the pen writes it out at an even pace so the page never jumps or stalls.
-function paintCard() {
-  const card = $('liveCard'), bot = messages[messages.length - 1];
-  if (!card || !bot) return;
-  const text = split((bot.content || '').slice(0, bot.shown || 0)).text;
-  card.hidden = !text; if (!text || card.dataset.len === String(text.length)) return;
-  card.dataset.len = text.length;
-  const before = card.querySelectorAll('.cite').length;
-  card.innerHTML = md(text);
-  const cites = card.querySelectorAll('.cite');
-  if (cites.length > before) { // a new balloon landed: pop it and flash the slip it points to
-    const c = cites[cites.length - 1]; c.classList.add('pop');
-    const slip = card.parentElement.querySelector(`.slip[data-n="${c.dataset.n}"]`);
-    if (slip) { slip.classList.remove('flash'); void slip.offsetWidth; slip.classList.add('flash'); }
-  }
-  let host = card.lastElementChild; if (host && /^(UL|OL)$/.test(host.tagName)) host = host.lastElementChild;
-  if (host && !host.classList.contains('tblWrap')) host.insertAdjacentHTML('beforeend', '<span class="pen"></span>');
-}
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; // no pen animation for people who asked for less motion
-function pump(bot) {
-  const tickPen = () => {
-    if (!bot.stages) return;
-    const total = (bot.content || '').length; bot.shown = bot.shown || 0;
-    if (bot.shown < total) {
-      bot.shown = calm ? total : Math.min(total, bot.shown + Math.max(1, Math.ceil((total - bot.shown) / 18)));
-      const th = $('thread'), pinned = th.scrollHeight - th.scrollTop - th.clientHeight < 80;
-      paintCard(); if (pinned) th.scrollTop = th.scrollHeight;
-    }
-    requestAnimationFrame(tickPen);
-  };
-  requestAnimationFrame(tickPen);
-}
-const penDone = (bot) => new Promise((res) => { const w = () => ((bot.shown || 0) >= (bot.content || '').length ? res() : setTimeout(w, 40)); w(); });
 $('thread').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.classList.contains('cite') || b.classList.contains('slip')) {
-    const idx = b.dataset.i ?? b.closest('.card').dataset.i;
+  if (b.dataset.n) {
+    const idx = b.dataset.i ?? b.closest('.card')?.dataset.i;
     const s = messages[idx]?.sources?.find((x) => x.n == b.dataset.n);
     if (s) openSource(s);
   } else if (b.dataset.again) { const q = messages[messages.length - 2].content; messages.splice(-2); ask(q, true); }
@@ -331,9 +314,8 @@ const stage = (bot, name) => { const i = bot.stages.indexOf(name); if (i > bot.s
 function showSources(bot, sources, query) {
   bot.sources = sources; bot.query = query; bot.found = Date.now();
   trace(bot, sources.length ? `Found ${sources.length} matching passage${sources.length > 1 ? 's' : ''} in ${new Set(sources.map((s) => s.doc)).size} document(s)` : 'Nothing in the library matches', 'hit');
-  if (sources[0] && innerWidth > 1100) openSource(sources[0]); else render();
-  sources.forEach((s, i) => setTimeout(() => { if (bot.stages && !bot.content) trace(bot, `Reading [${s.n}] ${s.doc} · ${s.loc}`, 'read'); }, 350 * (i + 1)));
-  document.querySelector('.sheet')?.classList.add('scanning');
+  const n = bot.evidence?.[0]?.n, s = sources.find((x) => x.n === n) || sources[0]; // the page with the matching row, not just the first
+  if (s && innerWidth > 1100) openSource(s, true); else render();
 }
 // The model on this PC, reached through the desktop launcher.
 async function localLLM(req, onText, onNote) {
@@ -353,7 +335,7 @@ async function localLLM(req, onText, onNote) {
   return finished;
 }
 const noteTaker = (bot) => { let n = ''; return (t) => { n += t; trace(bot, 'Model notes: ' + n.replace(/\s+/g, ' ').slice(-220), 'note', true); }; };
-const wrote = (bot) => { if (!bot.wrote) { bot.wrote = Date.now(); trace(bot, 'Writing the answer', 'write'); document.querySelector('.sheet')?.classList.remove('scanning'); } };
+const wrote = (bot) => { if (!bot.wrote) { bot.wrote = true; trace(bot, 'Writing the answer', 'write'); } };
 async function askLocal(bot, history) {
   bot.by = 'this PC'; let query = null;
   const rw = await (await post('api/prepare', { messages: history, style, stage: 'rewrite' })).json();
@@ -368,12 +350,11 @@ async function askLocal(bot, history) {
   const prep = await (await post('api/prepare', { messages: history, style, query, direct: true })).json();
   bot.evidence = prep.evidence || [];
   showSources(bot, prep.sources, prep.query);
-  if (prep.direct) { bot.evidence = []; // the answer itself quotes the row
-    // one table cell answers it and every word of the question is accounted for: no model needed
-    trace(bot, 'Read straight from the table', 'hit'); bot.by = 'the document itself, no AI model'; bot.content = prep.message; bot.unverified = []; bot.otherRow = []; stage(bot, 'Write'); return;
+  if (prep.direct) { bot.direct = true; // one table cell answers it and every word of the question is accounted for: no model needed
+    trace(bot, 'Read straight from the table', 'hit'); bot.by = 'read from the table itself, no AI model'; bot.content = prep.message; bot.unverified = []; bot.otherRow = []; stage(bot, 'Write'); return;
   }
   if (!prep.sources.length || prep.skip_model) { trace(bot, 'The library does not cover this question', 'hit'); bot.none = true; bot.content = prep.message; stage(bot, 'Write'); closeRef(); return; }
-  stage(bot, 'Read');
+  stage(bot, 'Read'); trace(bot, `Reading ${prep.sources.length} passage${prep.sources.length > 1 ? 's' : ''}: ${[...new Set(prep.sources.map((s) => s.doc.replace(/\.[a-z]+$/i, '')))].join(', ')}`, 'read');
   let draft = ''; // held until every value is checked: a wrong number must never be on screen, not even while writing
   const end = await localLLM(prep, (t) => { wrote(bot); draft += t; stage(bot, 'Write'); }, noteTaker(bot));
   draft = tidy(draft); trace(bot, 'Checking every value against the page', 'hit');
@@ -381,10 +362,10 @@ async function askLocal(bot, history) {
   if (!release(bot, draft, chk)) return;
   if (end === 'length') bot.error = 'This answer reached its length limit and may be incomplete.';
   if (prep.tanglish_step) { // the PC's small model cannot write Tanglish reliably: the office model rewords, code checks it
-    const english = split(bot.content).text; await penDone(bot);
+    const english = split(bot.content).text;
     trace(bot, 'Asking the office model to reword in Tanglish', 'rw');
     const r = await (await post('api/tanglish', { answer: english })).json();
-    if (r.ok) { bot.english = english; bot.content = r.text; bot.shown = 0; } else trace(bot, r.reason, 'hit');
+    if (r.ok) { bot.english = english; bot.content = r.text; } else trace(bot, r.reason, 'hit');
   }
   if (end !== 'stop') { delete bot.unverified; delete bot.otherRow; } // an unfinished answer gets no check mark
 }
@@ -392,13 +373,14 @@ async function askLocal(bot, history) {
 function release(bot, draft, chk) {
   const doubt = chk.withheld || chk.unverified?.length || chk.other_row?.length;
   if (doubt) {
-    bot.held = true; bot.content = chk.message || 'I am not certain about this one, so I am not giving a value. Please read the page: the closest sources are listed above.';
+    bot.held = true; bot.content = chk.message || 'I am not certain about this one, so I am not giving a value. Please read the page: the closest pages are listed with this answer.';
     trace(bot, 'Draft held back: ' + (chk.reason || 'a value did not match the page'), 'hit');
-    const n = bot.evidence?.[0]?.n, s = bot.sources.find((x) => x.n === n) || bot.sources[0]; if (s && innerWidth > 1100) openSource(s);
     return false;
   }
   if (chk.refused) { bot.none = true; bot.content = chk.message; return false; }
   bot.content = draft; bot.unverified = chk.unverified; bot.otherRow = chk.other_row || [];
+  const n = +/\[(\d+)\]/.exec(draft)?.[1], s = bot.sources.find((x) => x.n === n); // the page the answer cites is the page shown
+  if (s && s !== activeSrc && !bot.evidence?.length && innerWidth > 1100) openSource(s, true);
   return true;
 }
 // The model is loaded, and reads the fixed part of its instructions, while the question is still being typed.
@@ -428,7 +410,7 @@ async function askServer(bot, history) {
     } else if (ev.type === 'thinking') noteTaker(bot)(ev.text);
     else if (ev.type === 'check') { checked = true; const text = bot.content; bot.content = ''; if (release(bot, bot.english || tidy(draft), ev) && bot.english) bot.content = text; }
     else if (ev.type === 'status' && /tanglish/i.test(ev.message)) trace(bot, 'Rewording in Tanglish, then checking every number', 'rw');
-    else if (ev.type === 'replace') { bot.english = ev.english; bot.content = ev.text; bot.shown = 0; }
+    else if (ev.type === 'replace') { bot.english = ev.english; bot.content = ev.text; }
     else if (ev.type === 'delta') { wrote(bot); draft += ev.text; stage(bot, 'Write'); }
     else if (ev.type === 'done') { ended = true; if (!checked && draft) { bot.content = draft; bot.none = /^(The documents do not cover this|I could not find anything)/.test(draft); } }
     else if (ev.type === 'error') { bot.error = ev.message; render(); }
@@ -443,10 +425,12 @@ async function ask(q, forceServer = false) {
   const history = messages.slice(-(CONTEXT_TURNS * 2 + 1)).map((m) => ({ role: m.role, content: m.content }));
   const bot = { role: 'assistant', content: '', sources: [], stages: ['Understand', 'Search', 'Read', 'Write'], stage: 0, secs: 0 };
   bot.trace = [{ t: messages.length > 1 ? 'Follow-up received · reading it together with the questions before it' : 'Question received', k: 'in' }];
-  messages.push(bot); save(); render(); pump(bot);
-  const autosave = setInterval(persist, 5000); // a half-written answer is on disk too, if the PC stops now
+  messages.push(bot); save(); render();
   const started = Date.now();
-  tick = setInterval(() => { bot.secs = Math.round((Date.now() - started) / 1000); const c = document.querySelector('.clock'); if (c) c.textContent = pad(Math.floor(bot.secs / 60)) + ':' + pad(bot.secs % 60); }, 1000);
+  tick = setInterval(() => {
+    bot.secs = Math.round((Date.now() - started) / 1000); const c = document.querySelector('.turn:last-child .clock'); if (!c || document.hidden) return;
+    c.innerHTML = clockText(bot.secs); c.parentElement.style.setProperty('--p', filled(bot.secs));
+  }, 1000);
   try {
     const useLocal = !forceServer && local && ['ready', 'running', 'starting'].includes(local.state);
     if (!useLocal && serverLLM) bot.by = 'office model';
@@ -460,9 +444,9 @@ async function ask(q, forceServer = false) {
     if (bot.content) bot.error += ' The text above is incomplete.'; bot.cut = true;
   }
   $('sr').textContent = bot.error || (bot.none ? 'The library does not cover this.' : `Answer ready, ${bot.sources.length} sources.`);
-  await penDone(bot); document.querySelector('.sheet')?.classList.remove('scanning');
-  clearInterval(tick); clearInterval(autosave); delete bot.shown; delete bot.wrote; bot.took = Math.max(1, Math.round((Date.now() - started) / 1000));
-  delete bot.stages; delete bot.stage; delete bot.secs; delete bot.found; bot.at = Date.now(); busy = false; $('send').disabled = false;
+  clearInterval(tick); delete bot.wrote; bot.took = Math.max(1, Math.round((Date.now() - started) / 1000));
+  delete bot.stages; delete bot.stage; delete bot.secs; delete bot.found; bot.at = Date.now(); busy = false;
+  if (bot.by === 'this PC' && !bot.error && !bot.none) store.set('took', [...store.get('took', []), bot.took].slice(-7)); $('send').disabled = false;
   save(); render();
 }
 $('composer').addEventListener('submit', (e) => { e.preventDefault(); const v = $('input').value; $('input').value = ''; grow(); ask(v); });
@@ -471,15 +455,15 @@ function grow() { const i = $('input'); i.style.height = 'auto'; i.style.height 
 $('input').addEventListener('input', () => { grow(); warm(); });
 
 // ---------- source sheet: the cited page, highlighted, with a title block ----------
-async function openSource(s) {
-  activeSrc = s; render();
+async function openSource(s, move = false) {
+  const same = activeSrc === s && !$('ref').hidden; activeSrc = s; render(move); if (same && ref?.page === ref?.home) return;
   document.querySelectorAll('.cite').forEach((b) => b.classList.toggle('on', b.dataset.n == s.n && messages[b.closest('.card').dataset.i]?.sources?.includes(s)));
   $('ref').hidden = false;
   $('refDoc').textContent = s.doc; $('refLoc').textContent = s.loc; $('refSec').textContent = s.heading || '–';
   const isPdf = s.doc_kind === 'pdf';
   $('prevPg').hidden = $('nextPg').hidden = $('pgLabel').hidden = $('zoomBtn').hidden = !isPdf;
   $('openOrig').href = `api/docs/${s.doc_id}/file` + (isPdf ? `#page=${s.page}` : '');
-  $('openOrig').querySelector('b').textContent = isPdf ? 'Open original ↗' : 'Download original ↓';
+  $('openOrig').querySelector('b').textContent = isPdf ? 'Open original' : 'Download original';
   if (isPdf) { ref = { docId: s.doc_id, page: s.page, pages: 0, chunkId: s.chunk_id, home: s.page }; showPage(); }
   else { ref = null; $('refBody').innerHTML = '<div class="textRef">Loading…</div>'; }
   try {
@@ -487,7 +471,14 @@ async function openSource(s) {
     if (!r.ok) throw new Error(c.detail);
     if (c.name !== s.doc) throw new Error('The library has changed since this answer was written. Ask the question again.');
     if (isPdf && ref) { ref.pages = c.pages; label(); }
-    else $('refBody').innerHTML = `<div class="textRef">${md(c.text, false)}</div>`;
+    else {
+      $('refBody').innerHTML = `<div class="textRef">${md(c.text, false)}</div>`;
+      // Word, Excel and PowerPoint have no page picture: mark the row that was used in the text itself.
+      const row = messages.flatMap((m) => (m.sources?.includes(s) && m.evidence) || []).find((e) => e.n === s.n)?.row;
+      const want = row?.split(/; (?=[^;:]+: )/).map((c) => c.slice(c.indexOf(': ') + 2).trim());
+      const hit = want && [...$('refBody').querySelectorAll('tr')].filter((tr) => { const have = [...tr.cells].map((c) => c.textContent.trim()); return want.every((v) => have.includes(v)); });
+      if (hit?.length === 1) { hit[0].classList.add('hit'); hit[0].scrollIntoView({ block: 'nearest' }); }
+    }
   } catch (e) { $('refBody').innerHTML = `<div class="textRef">This source is no longer available. ${esc(e.message || '')}</div>`; }
 }
 function label() { $('pgLabel').textContent = `${pad(ref.page)} / ${ref.pages ? pad(ref.pages) : '--'}`; $('prevPg').disabled = ref.page <= 1; $('nextPg').disabled = !!ref.pages && ref.page >= ref.pages; }
@@ -500,8 +491,8 @@ $('prevPg').onclick = () => { if (ref && ref.page > 1) { ref.page--; showPage();
 $('nextPg').onclick = () => { if (ref && (!ref.pages || ref.page < ref.pages)) { ref.page++; showPage(); } };
 $('zoomBtn').onclick = () => $('zoomBtn').classList.toggle('on', $('refBody').classList.toggle('zoomed'));
 function closeRef() { $('ref').hidden = true; ref = null; activeSrc = null; }
-addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (!$('ref').hidden) { closeRef(); render(); } else if (!$('desk').hidden) $('desk').hidden = true; });
-$('refClose').onclick = () => { closeRef(); render(); };
+addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (!$('ref').hidden) { closeRef(); render(false); } else if (!$('desk').hidden) $('desk').hidden = true; });
+$('refClose').onclick = () => { closeRef(); render(false); };
 
 // ---------- dictation (where the browser supports it) ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -529,21 +520,20 @@ async function refreshLocal() {
     : acc.gpu ? ` Graphics card found: ${esc(acc.gpu)}. Not used yet.` : '';
   const gpuBtn = acc?.gpu && acc.mode !== 'gpu' && !tested ? '<button class="ghost" id="gpuBtn" title="Times the processor and the graphics card and keeps the faster. On an old card the screen may pause for a moment.">Test the graphics card</button>' : '';
   const ver = `<div class="ver">${esc(local.app || '')} ${esc(local.version || '')}${status && local.version && status.version && local.version !== status.version && status.version !== 'dev' && local.version !== 'dev' && !shell ? ` · <a href="https://github.com/dexterity-admin/oil-gas-design-queries/releases/latest" rel="noopener">update to ${esc(status.version)}</a>` : ''}${updLine()}</div>`;
-  setTimeout(() => c.insertAdjacentHTML('beforeend', ver));
   if (local.state === 'tuning') {
-    c.innerHTML = `<b><i class="led busy"></i>Checking this PC's speed</b>${esc(local.step || '')}…`;
+    put(c, `<b><i class="led busy"></i>Checking this PC's speed</b>${esc(local.step || '')}…` + ver);
   } else if (local.state === 'downloading') {
     const pct = local.total ? Math.round(local.done / local.total * 100) : 0;
-    c.innerHTML = `<b><i class="led busy"></i>${esc(local.step || 'Preparing')}</b>${mb(local.done)} of ${local.total ? mb(local.total) : '?'} MB · ${pct}%<div class="bar"><i style="width:${pct}%"></i></div>`;
+    put(c, `<b><i class="led busy"></i>${esc(local.step || 'Preparing')}</b>${mb(local.done)} of ${local.total ? mb(local.total) : '?'} MB · ${pct}%<div class="bar"><i style="width:${pct}%"></i></div>` + ver);
   } else if (local.state === 'missing') {
-    c.innerHTML = `<b><i class="led"></i>Answer on this PC</b>One-time download of ${esc(local.model)}, about ${local.size_mb} MB.` +
-      (local.error ? `<div class="err">${esc(local.error)}</div>` : '') + '<button class="cta" id="dlBtn">Download model</button>';
+    put(c, `<b><i class="led"></i>Answer on this PC</b>One-time download of ${esc(local.model)}, about ${local.size_mb} MB.` +
+      (local.error ? `<div class="err">${esc(local.error)}</div>` : '') + '<button class="cta" id="dlBtn">Download model</button>' + ver);
     $('dlBtn').onclick = async () => { await fetch('local/download', { method: 'POST' }); refreshLocal(); pollLocal(); };
   } else {
     const on = local.state === 'running';
-    c.innerHTML = `<b><i class="led ${on ? 'ok' : local.state === 'starting' ? 'busy' : ''}"></i>${on ? 'Model loaded' : local.state === 'starting' ? 'Loading model' : 'Model standing by'}</b>${esc(local.model)}. ` +
+    put(c, `<b><i class="led ${on ? 'ok' : local.state === 'starting' ? 'busy' : ''}"></i>${on ? 'Model loaded' : local.state === 'starting' ? 'Loading model' : 'Model standing by'}</b>${esc(local.model)}. ` +
       accLine + (on ? ' Unloads by itself when idle.<button class="ghost" id="unBtn">Stop the model now</button>' : 'Loads when you ask.') + gpuBtn +
-      (local.error ? `<div class="err">${esc(local.error)}</div>` : '');
+      (local.error ? `<div class="err">${esc(local.error)}</div>` : '') + ver);
     if (on) $('unBtn').onclick = async () => { await fetch('local/unload', { method: 'POST' }); refreshLocal(); };
     if (gpuBtn) $('gpuBtn').onclick = async () => {
       if (!confirm('Test the graphics card now? It takes a minute or two. Save your work in other programs first: on some old graphics cards the screen may pause or the driver may restart.')) return;
@@ -553,7 +543,7 @@ async function refreshLocal() {
   return ['downloading', 'starting', 'tuning'].includes(local.state);
 }
 let localTimer = null;
-async function pollLocal() { clearTimeout(localTimer); const fast = await refreshLocal(); if (local) localTimer = setTimeout(pollLocal, fast ? 1000 : 8000); }
+async function pollLocal() { clearTimeout(localTimer); const fast = await refreshLocal(); if (local && !document.hidden) localTimer = setTimeout(pollLocal, fast ? 1000 : 15000); }
 
 // ---------- status ----------
 async function refresh() {
@@ -577,7 +567,9 @@ async function refresh() {
   }
 }
 let status = null, pollTimer = null;
-async function poll() { clearTimeout(pollTimer); const working = await refresh(); pollTimer = setTimeout(poll, working || !$('desk').hidden ? 1500 : 20000); }
+async function poll() { clearTimeout(pollTimer); const working = await refresh(); if (!document.hidden) pollTimer = setTimeout(poll, working ? 1500 : $('desk').hidden ? 30000 : 6000); }
+// Nothing is asked for while the window is out of sight; it catches up the moment it is looked at again.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); pollLocal(); } });
 // The engineer app looks for the Library on the office network by itself; typing an address is the fallback.
 async function findLibrary() {
   $('connectMsg').textContent = 'Searching the office network for DexMentor Library…';
@@ -614,7 +606,7 @@ async function paintFolders(list) {
   list = list || await (await fetch('api/admin/folders')).json(); const c = $('folderCard'); c.hidden = !admin && !list.length;
   c.innerHTML = '<b><i class="led ' + (list.length ? (list.every((f) => f.reachable) ? 'ok' : 'bad') : '') + '"></i>Linked folders</b>' +
     'Read a folder where it already is, such as a mapped network drive, including all its sub-folders. Files there are never copied, changed or deleted. New files are picked up every 30 minutes.' +
-    list.map((f) => `<div class="job${f.reachable ? '' : ' err'}"><span>${esc(f.path)}</span><span class="grow"></span><span>${f.reachable ? f.documents + ' documents' + (f.skipped ? ' · ' + f.skipped + ' old-format files skipped' : '') : 'cannot be reached right now (its documents are kept)'}</span>${admin ? `<button class="rm" data-p="${esc(f.path)}" title="Unlink this folder">✕</button>` : ''}</div>`).join('') +
+    list.map((f) => `<div class="job${f.reachable ? '' : ' err'}"><span>${esc(f.path)}</span><span class="grow"></span><span>${f.reachable ? f.documents + ' documents' + (f.skipped ? ' · ' + f.skipped + ' old-format files skipped' : '') : 'cannot be reached right now (its documents are kept)'}</span>${admin ? `<button class="rm" data-p="${esc(f.path)}" title="Unlink this folder" aria-label="Unlink this folder">${X}</button>` : ''}</div>`).join('') +
     (admin ? `<div class="row"><input id="folderPath" placeholder="Z:\\Standards   or   \\\\fileserver\\Standards"><button class="ghost" id="folderAdd">Link folder</button><button class="ghost" id="rescan">Re-scan now</button></div><div id="folderErr" class="err"></div>` : '');
   if (!admin) return;
   const call = async (url, path) => { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...adminHeaders() }, body: JSON.stringify({ path }) }); const j = await r.json(); if (!r.ok) { $('folderErr').textContent = j.detail; return; } lib = null; paintFolders(j); poll(); setTimeout(() => paintFolders(), 4000); };
@@ -627,13 +619,14 @@ function paintDesk() {
   $('deskSummary').textContent = `${s.documents} documents · ${s.chunks} sections read · version ${s.version} · engineers' PCs connect to ${s.address}`;
   const log = Object.fromEntries((s.index.log || []).map((e) => [e.name, e]));
   let prog = jobs.map((j) => `<div class="job ${j.state}"><span>${esc(j.name)}</span><div class="bar"><i style="width:${j.pct}%"></i></div><span>${j.state === 'err' ? esc(j.msg) : j.pct < 100 ? j.pct + '%' : 'received'}</span></div>`).join('');
-  if (s.index.state !== 'idle') prog += `<div class="pipe"><div class="st done"><i></i>Receive</div><div class="ln done"></div><div class="st ${['checking', 'indexing'].includes(s.index.state) ? 'now' : 'done'}"><i></i>Read</div><div class="ln ${['checking', 'indexing'].includes(s.index.state) ? 'now' : 'done'}"></div><div class="st ${s.index.state === 'embedding' ? 'now' : ''}"><i></i>Index</div><div class="ln"></div><div class="st"><i></i>Ready</div><span class="clock">${s.index.done}/${s.index.total}</span></div><div class="job"><span>${esc(s.index.current ? (s.index.state === 'checking' ? 'checking ' : '') + s.index.current : s.index.state === 'checking' ? 'checking for new and changed files' : 'building the meaning index')}</span></div>`;
-  $('deskProgress').innerHTML = prog;
-  $('register').innerHTML = docs.length ? `<table><thead><tr><th>No.</th><th></th><th>Document</th><th>Type</th><th>Pages</th><th>Passages</th><th>Tables</th><th></th></tr></thead><tbody>` +
-    docs.map((d, i) => `<tr data-id="${d.id}" class="${inspecting === d.id ? 'sel' : ''}"><td class="mono">${pad(i + 1)}</td><td><i class="led ${log[d.name]?.error ? 'bad' : d.note || !d.chunks ? 'busy' : 'ok'}" title="${log[d.name]?.error ? 'Could not be read' : d.note || !d.chunks ? 'Check: ' + esc(d.note || 'no text found') : 'Read'}"></i></td><td class="nm">${esc(d.name)}${d.folder ? `<small style="color:var(--mute)">${d.linked ? '⇄ ' : ''}${esc(d.folder)}</small>` : ''}${d.note ? `<small>${esc(d.note)}</small>` : ''}${log[d.name]?.error ? `<small>${esc(log[d.name].error)}</small>` : ''}</td><td class="mono">${esc(d.kind.toUpperCase())}</td><td class="mono">${d.pages}</td><td class="mono">${d.chunks}</td><td class="mono">${d.tables}</td><td>${admin && !d.linked ? '<button class="rm" title="Remove from the library">Remove</button>' : ''}</td></tr>`).join('') + '</tbody></table>'
-    : '<p class="hint">The library is empty. Add your standards, design bases and reference documents to begin.</p>';
-  const failed = (s.index.errors || []).length; if (failed) $('deskProgress').innerHTML += `<div class="job err">${failed} file(s) could not be read: ${esc(s.index.errors.join('; '))}</div>`;
-  const copies = s.index.duplicate_count || 0; if (copies) $('deskProgress').innerHTML += `<div class="job"><span>${copies} ${copies === 1 ? 'copy' : 'copies'} of documents already in the library not read again: ${esc((s.index.duplicates || []).map((d) => `${d.name} (same as ${d.of})`).join('; '))}${copies > (s.index.duplicates || []).length ? '; …' : ''}</span></div>`;
+  if (s.index.state !== 'idle') prog += pipeHtml(['Receive', 'Read', 'Index', 'Ready'], s.index.state === 'embedding' ? 2 : 1, `${s.index.done} of ${s.index.total}`, s.index.total ? (s.index.done / s.index.total).toFixed(2) : 0) +
+    `<div class="job"><span>${esc(s.index.current ? (s.index.state === 'checking' ? 'checking ' : '') + s.index.current : s.index.state === 'checking' ? 'checking for new and changed files' : 'building the meaning index')}</span></div>`;
+  put($('register'), docs.length ? `<table><thead><tr><th>No.</th><th></th><th>Document</th><th>Type</th><th>Pages</th><th>Passages</th><th>Tables</th><th></th></tr></thead><tbody>` +
+    docs.map((d, i) => `<tr data-id="${d.id}" class="${inspecting === d.id ? 'sel' : ''}"><td class="mono">${pad(i + 1)}</td><td><i class="led ${log[d.name]?.error ? 'bad' : d.note || !d.chunks ? 'busy' : 'ok'}" title="${log[d.name]?.error ? 'Could not be read' : d.note || !d.chunks ? 'Check: ' + esc(d.note || 'no text found') : 'Read'}"></i></td><td class="nm">${esc(d.name)}${d.folder ? `<small style="color:var(--mute)">${d.linked ? 'linked: ' : ''}${esc(d.folder)}</small>` : ''}${d.note ? `<small>${esc(d.note)}</small>` : ''}${log[d.name]?.error ? `<small>${esc(log[d.name].error)}</small>` : ''}</td><td class="mono">${esc(d.kind.toUpperCase())}</td><td class="mono">${d.pages}</td><td class="mono">${d.chunks}</td><td class="mono">${d.tables}</td><td>${admin && !d.linked ? '<button class="rm" title="Remove from the library">Remove</button>' : ''}</td></tr>`).join('') + '</tbody></table>'
+    : '<p class="hint">The library is empty. Add your standards, design bases and reference documents to begin.</p>');
+  const failed = (s.index.errors || []).length; if (failed) prog += `<div class="job err">${failed} file(s) could not be read: ${esc(s.index.errors.join('; '))}</div>`;
+  const copies = s.index.duplicate_count || 0; if (copies) prog += `<div class="job"><span>${copies} ${copies === 1 ? 'copy' : 'copies'} of documents already in the library not read again: ${esc((s.index.duplicates || []).map((d) => `${d.name} (same as ${d.of})`).join('; '))}${copies > (s.index.duplicates || []).length ? '; …' : ''}</span></div>`;
+  put($('deskProgress'), prog);
 }
 $('register').addEventListener('click', async (e) => {
   const tr = e.target.closest('tr[data-id]'); if (!tr) return; const id = +tr.dataset.id, d = lib.docs.find((x) => x.id === id);
@@ -643,7 +636,7 @@ $('register').addEventListener('click', async (e) => {
   }
   inspecting = id; paintDesk();
   const ps = await (await fetch(`api/admin/docs/${id}/passages`)).json();
-  $('inspect').innerHTML = `<p class="hint"><b>${esc(d.name)}</b>: ${ps.length} passages, ${ps.filter((p) => p.kind === 'table').length} tables. Compare a few against the original.</p>` +
+  $('inspect').innerHTML = `<p class="hint"><b>${esc(d.name)}</b>: passages ${ps.length}, tables ${ps.filter((p) => p.kind === 'table').length}. Compare a few against the original.</p>` +
     ps.map((p) => `<div class="psg ${p.kind}"><div class="cap"><b>${esc(p.kind)}</b><span>${esc(p.loc)}</span><span>${esc(p.heading || '')}</span></div>${md(p.text, false)}</div>`).join('');
 });
 function sendFiles(files) {
