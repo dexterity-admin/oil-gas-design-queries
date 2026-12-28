@@ -7,7 +7,7 @@ jobs:
   upgrade:
     runs-on: windows-latest
     timeout-minutes: 40
-    env: {PYTHONUTF8: "1", RUN: "52303210960", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    env: {PYTHONUTF8: "1", RUN: "52312477146", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
     defaults: {run: {shell: bash}}
     steps:
       - uses: actions/checkout@v4
@@ -24,8 +24,8 @@ jobs:
           setup() { MSYS_NO_PATHCONV=1 timeout 300 "$1" /SILENT /NORESTART $2 & wait $! || { echo "FAIL installer $1"; exit 1; }; }
           up() { for i in $(seq 90); do curl -sf $1 >/dev/null && return; sleep 2; done; echo "FAIL $1 did not start"; exit 1; }
           must() { grep -qE "$2" <<<"$1" || { echo "FAIL expected $2 in: ${1:0:600}"; exit 1; }; echo "ok: $2"; }
-          model() { curl -s -X POST $A/local/download; for i in $(seq 200); do S=$(curl -s $A/local/status); grep -qE '"state": ?"(ready|running)"' <<<"$S" && break; grep -qE '"error": ?"[^"]' <<<"$S" && { echo "FAIL $S"; exit 1; }; sleep 3; done; must "$S" '"state": ?"(ready|running)"'; ls -la "$LOCALAPPDATA/DexMentor/models"; }
-          ask() { curl -s -X POST -H 'Content-Type: application/json' --data "{\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}],\"style\":\"english\"}" $A/api/prepare; }
+          model() { [ "$1" = click ] && curl -s -X POST $A/local/download; for i in $(seq 200); do S=$(curl -s $A/local/status); grep -qE '"state": ?"(ready|running)"' <<<"$S" && break; grep -qE '"error": ?"[^"]' <<<"$S" && { echo "FAIL $S"; exit 1; }; sleep 3; done; must "$S" '"state": ?"(ready|running)"'; ls -la "$LOCALAPPDATA/DexMentor/models"; }
+          ask() { curl -s -X POST -H 'Content-Type: application/json' --data "{\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}],\"style\":\"english\",\"direct\":true}" $A/api/prepare; }
           S
           . ./lib.sh
           setup old/DexMentorLibrary-Setup.exe; up $L/api/status; curl -s $L/api/status | cut -c1-200; echo
@@ -34,7 +34,7 @@ jobs:
           "$LOCALAPPDATA/Programs/DexMentor Ask/DexMentorAsk.exe" --no-window & up $A/local/status; sleep 10
           must "$(curl -s $A/local/status)" '"version": ?"1.0.20"'
           curl -sf -X PUT -H 'Content-Type: application/json' --data '{"chats":[{"id":"c1","title":"Before the update","updated":1,"messages":[{"role":"user","content":"hold time?"},{"role":"assistant","content":"48 hours [1]","sources":[{"n":1,"doc":"x.pdf","loc":"Page 1"}]}]}],"current":"c1"}' $A/local/chats
-          model; must "$(ls "$LOCALAPPDATA/DexMentor/models")" 'q4_k_m'
+          model click; must "$(ls "$LOCALAPPDATA/DexMentor/models")" 'q4_k_m'
       - name: Update Ask first, while it runs, against the old Library
         run: |
           . ./lib.sh
