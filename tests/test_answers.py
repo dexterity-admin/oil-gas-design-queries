@@ -1,0 +1,144 @@
+"""Code may only answer, or let an answer through, when it is certain. Most of these questions are traps."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from server import chat, grounding as g
+
+
+def chunk(text, heading, kind="table", page=1, n=1):
+    return {"id": n, "doc_id": 1, "name": "DDS standard", "loc": "Page %d" % page, "page": page, "heading": heading,
+            "kind": kind, "text": text, "doc_kind": "PDF"}
+
+
+def table(*rows):
+    lines = ["| " + " | ".join(r) + " |" for r in rows]
+    return "\n".join([lines[0], "|" + " --- |" * len(rows[0])] + lines[1:])
+
+
+TANK = chunk(table(("Tank diameter (m)", "Hold time (h)", "Settlement points"), ("Up to 15", "24", "8"), ("Above 15", "48", "16")),
+             "5.4 HYDROSTATIC TEST")
+BOLT = chunk(table(("Bolt size", "Flange rating", "Torque (Nm)", "Lubricant"), ("M20", "150#", "190", "Molybdenum"),
+                   ("M20", "300#", "215", "Molybdenum"), ("M24", "300#", "370", "Molybdenum"), ("M27", "600#", "540", "Nickel")), "Bolt Torque")
+SPAN = chunk(table(("Pipe size (inch)", "Maximum span (m)"), ("2", "3.0"), ("4", "4.3"), ("6", "5.2"), ("8", "5.8")), "6.1 PIPE SUPPORT SPACING")
+RULES = chunk("6.1.1 The maximum span between supports for carbon steel pipe filled with water shall be as given in the table below. "
+              "Spans shall be reduced by 25 percent where concentrated loads such as valves are present within the span. "
+              "6.1.2 Stainless steel pipe thinner than schedule 10S shall use 80 percent of the tabulated span.", "6.1 PIPE SUPPORT SPACING", "text")
+OD = chunk(table(("NPS", "NB/DN", "OD in mm"), ("2", "50", "60.3"), ("4", "100", "114"), ("6", "150", "168")), "Pipe size")
+OD_TOL = chunk(table(("NPS", "Carbon Steel", "Stainless Steel"), ("Up to 4", "0.4 mm", "0.7 mm"), ("Over 4 to 8", "1.6 mm", "1.3 mm")),
+               "Tolerances for Outside Diameter")
+WALL_TOL = chunk(table(("NPS", "Carbon Steel", "Stainless Steel"), ("Up to 4", "12.5 %", "11.5 %"), ("Over 4 to 8", "8.5 %", "7.5 %")),
+                 "Tolerances for Wall Thickness")
+ALL = [TANK, BOLT, SPAN, OD, OD_TOL, WALL_TOL]
+
+
+@pytest.mark.parametrize("q,want", [
+    ("What is the hydrostatic test hold time for a tank above 15 m diameter?", "48"),
+    ("How many settlement points for a 20 m diameter tank?", "16"),
+    ("What torque should I use for M20 bolts on a 300# flange?", "215"),
+    ("Which lubricant is used for M27 bolts?", "Nickel"),
+    ("What is the maximum span for 6 inch pipe?", "5.2"),
+    ("What is the outside diameter of NPS 4 pipe?", "114"),
+    ("What is the OD of DN 50 pipe?", "60.3"),
+])
+def test_code_answers_plain_lookups(q, want):
+    assert g.direct_value(q, ALL)[0] == want
+
+
+@pytest.mark.parametrize("q", """What is the hold time for a 20 m high tank?
+What is the hold time for a 20 m long tank?
+What is the hold time for a 20 ft diameter tank?
+What is the hold time for a tank not above 15 m diameter?
+What is the hold time after draining a 20 m diameter tank?
+What is the pneumatic test hold time for a 20 m diameter tank?
+What is the minimum span for 6 inch pipe?
+What is the maximum span for 4 inch pipe with a valve?
+What is the maximum span for 6 inch stainless steel pipe?
+What is the maximum span for 6 inch pipe filled with gas?
+What is the maximum span for 6 inch pipe and 8 inch pipe?
+What is the maximum span for 5 inch pipe?
+What is the maximum span for 6 mm pipe?
+What is the maximum span for 6 inch schedule 80 pipe?
+Torque for M20 bolts?
+Torque for M20 bolts on a 600# flange?
+Torque for M30 bolts, 300# flange?
+Torque for M20 bolts except on a 300# flange?
+Torque for M20 bolts on 150# and 300# flanges?
+What is the breaking torque for M20 bolts, 300# flange?
+Torque for M20 bolts, 300# flange, in ft-lb?
+Is 190 Nm the torque for M20 bolts on a 300# flange?
+What is the OD of NPS 24 pipe?
+What is the OD of NPS 4 pipe at 300 C?
+What is the OD of NPS 4 flange?
+What is the minimum OD of NPS 4 pipe?
+What is the inside diameter of NPS 4 pipe?
+What is the wall thickness of NPS 6 pipe?""".splitlines())
+def test_code_stays_silent_when_anything_is_unaccounted_for(q):
+    assert g.direct_value(q, ALL) is None
+
+
+def shown(answer, question, chunks):
+    return not chat.verify(answer, chat._source_block(chunks, question) + "\n" + question, question)["withheld"]
+
+
+@pytest.mark.parametrize("answer,ok", [("The tolerance is 8.5 % [2].", True), ("The tolerance is 7.5 % [2].", False),
+                                       ("The tolerance is 1.6 mm [1].", False), ("The tolerance is 9 % [2].", False)])
+def test_value_from_the_wrong_column_or_table_is_never_shown(answer, ok):
+    assert shown(answer, "Wall thickness tolerance for NPS 6 carbon steel pipe?", [OD_TOL, WALL_TOL]) is ok
+
+
+def test_right_answers_are_let_through():
+    assert shown("The torque is 215 Nm for M20 bolts on a 300# flange [1].", "Torque for M20 bolts on a 300# flange?", [BOLT])
+    assert shown("Hold for 48 hours. 16 settlement points are needed for tanks above 15 m [1].", "Hold time for a 20 m diameter tank?", [TANK])
+    assert shown("The maximum span is 5.2 m [1].", "Maximum support span for 6 inch carbon steel pipe?", [SPAN, RULES])
+
+
+@pytest.mark.parametrize("q,answer,ok", [
+    ("Span for a 4 inch pipe with a valve in the span?", "The maximum span is 4.3 m [1].", False),
+    ("Span for a 4 inch pipe with a valve in the span?", "4.3 m reduced by 25 percent gives 3.225 m [1].", True),
+    ("Maximum span for 8 inch stainless steel pipe thinner than schedule 10S?", "The span is 5.8 m [1].", False),
+    ("Maximum span for 8 inch stainless steel pipe thinner than schedule 10S?", "80 percent of 5.8 m is 4.64 m [1].", True)])
+def test_a_rule_that_applies_must_be_used(q, answer, ok):
+    assert shown(answer, q, [SPAN, RULES]) is ok
+
+
+def test_unknown_grade_is_held_back():
+    src = [chunk("Low temperature service uses A333 Gr 6.", "Materials", "text")]
+    assert shown("Use A333 Gr 6 [1].", "Which grade below -29 C?", src)
+    assert not shown("Use A335 Gr P11 [1].", "Which grade below -29 C?", src)
+
+
+BASE = "What torque should I use for M20 bolts on a 300# flange?"
+
+
+@pytest.mark.parametrize("q,before,want", [
+    ("what about M24?", BASE, "What torque should I use for M24 bolts on a 300# flange?"),
+    ("and for M24 on 150#?", BASE, "What torque should I use for M24 bolts on a 150# flange?"),
+    ("and 8 inch?", "What is the maximum span for 4 inch pipe?", "What is the maximum span for 8 inch pipe?"),
+    ("How about NPS 6", "What is the OD of NPS 4 pipe?", "What is the OD of NPS 6 pipe?"),
+    ("what about 6 inch with a valve?", "What is the maximum span for 4 inch pipe?", None),
+    ("and for smaller ones?", "What is the hold time for a tank above 15 m diameter?", None),
+    ("what about the lubricant?", BASE, None),
+    ("what about 10 m?", BASE, None)])
+def test_followups_filled_in_by_code(q, before, want):
+    assert g.followup(q, before)[0] == want
+
+
+def test_ambiguous_followup_offers_choices():
+    full, choices = g.followup("what about M27?", "What is the difference between M20 and M24 bolt torque?")
+    assert full is None and len(choices) == 2 and all("M27" in c for c in choices)
+
+
+def test_a_chain_of_followups():
+    say = lambda *qs: [{"role": "user", "content": q} for q in qs]
+    assert chat.understand("and 150#?", say(BASE, "what about M24?"))[0] == "What torque should I use for M24 bolts on a 150# flange?"
+    assert chat.understand("and why is that?", say(BASE))[0] is None
+
+
+def test_model_reads_only_what_it_needs():
+    q = "Wall thickness tolerance for NPS 6 carbon steel pipe?"
+    text, rows = chat._lean_block([OD_TOL, WALL_TOL, BOLT, TANK], q)
+    assert "Wall Thickness" in text and "Outside Diameter" not in text and "Other rows" not in text
+    assert rows == [{"n": 2, "row": "NPS: Over 4 to 8; Carbon Steel: 8.5 %; Stainless Steel: 7.5 %"}]

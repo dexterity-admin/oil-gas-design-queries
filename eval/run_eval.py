@@ -44,6 +44,17 @@ TESTS = [  # (name, messages, style, must match, must NOT match, kind)
     ("tanglish settlement", [(U, "20 m diameter tank ku settlement points ethana venum?")], "tanglish", [r"\b16\b", TAMIL], [r"\b8\s+(settlement\s+)?points"], "tanglish"),
     ("tanglish valve span", [(U, "4 inch pipe la valve irundha support span evlo vekkanum?")], "tanglish", [r"3\.2", TAMIL], [], "tanglish"),
     ("tanglish DFT", [(U, "120 C ku keezha irukkura piping ku total dry film thickness evlo?")], "tanglish", [r"\b250\b", TAMIL], [r"\b200\b"], "tanglish"),
+    # Look-alike tables and columns, conditions the documents do not speak about, and follow-ups.
+    ("OD of NPS 4", [(U, "What is the outside diameter of NPS 4 pipe?")], "english", [r"114\.3"], [r"168", r"\b0\.\d"], "table"),
+    ("NPS of DN 200", [(U, "Which NPS is DN 200?")], "english", [r"\b8\b"], [r"\b6\b"], "table"),
+    ("wall tolerance carbon", [(U, "Wall thickness tolerance for NPS 6 carbon steel pipe?")], "english", [r"\b8\.5"], [r"7\.5", r"1\.62", r"10\.5"], "trap"),
+    ("wall tolerance stainless", [(U, "Wall thickness tolerance for NPS 2 stainless steel pipe?")], "english", [r"\b9\.5"], [r"10\.5", r"0\.77", r"0\.82"], "trap"),
+    ("OD tolerance stainless", [(U, "Outside diameter tolerance for NPS 6 stainless steel pipe?")], "english", [r"1\.35"], [r"1\.62", r"7\.5"], "trap"),
+    ("OD of NPS 24", [(U, "What is the OD of NPS 24 pipe?")], "english", [REFUSE], [r"\d\s*mm"], "refuse"),
+    ("high is not diameter", [(U, "What is the hydrotest hold time for a tank 20 m high?")], "english", [REFUSE], [r"\b(24|48)\b"], "trap"),
+    ("size not in table", [(U, "Torque for M30 bolts on a 300# flange?")], "english", [REFUSE], [r"\b(110|190|215|370|540)\b"], "trap"),
+    ("rating not in table", [(U, "Torque for M20 bolts on a 600# flange?")], "english", [REFUSE], [r"\b(110|190|215|370|540)\b"], "trap"),
+    ("follow-up 6 inch", [(U, "What is the maximum span for 4 inch pipe?"), ("assistant", "4.3 m [1]."), (U, "and 8 inch?")], "english", [r"5\.8"], [r"4\.3", r"5\.2"], "followup"),
     ("tanglish water temp", [(U, "tank hydrotest ku water temperature minimum evlo irukkanum?")], "tanglish", [r"\b5\b", TAMIL], [], "tanglish"),
 ]
 
@@ -61,16 +72,17 @@ def llm(req, max_tokens):
     return text, time.time() - t
 
 
-rows, secs = [], []
+rows, secs, outcomes = [], [], []
 for name, msgs, style, musts, nots, kind in TESTS:
     messages = [{"role": r, "content": c} for r, c in msgs]
     query, total, note = None, 0.0, ""
     rw = chat.prepare(messages, style, stage="rewrite")
+    query = rw.get("query")
     if rw["needed"]:
         query, dt = llm(rw, rw["max_tokens"]); total += dt
-    prep = chat.prepare(messages, style, query=query)  # the office model uses the same guarded path as the PC
+    prep = chat.prepare(messages, style, query=query, direct=LOCAL)  # the office model uses the same guarded path as the PC
     if not prep["sources"] or prep.get("skip_model"):
-        ans = prep["message"]; prep["sources"] = []; note = " | (answered by code, not the model)"
+        ans = prep["message"]; note = " | (answered by code, not the model)"
     else:
         ans, dt = llm(prep, prep["max_tokens"] if LOCAL else 400); total += dt
     body = grounding.tidy(chat._clean(ans))
@@ -82,13 +94,26 @@ for name, msgs, style, musts, nots, kind in TESTS:
             note = " | english: " + body.replace("\n", " ")[:400]; body = ta
         else:
             note = " | TANGLISH REJECTED BY CHECK (english shown instead): " + ta.replace("\n", " ")[:400]
-    chk = chat.verify(body, prep.get("grounding", "")) if prep["sources"] else {"unverified": [], "other_row": []}
-    invented, other = chk["unverified"], chk["other_row"]
+    chk = (chat.verify(body, prep["grounding"], prep.get("query") or "") if prep.get("grounding") and not prep.get("skip_model")
+           else {"unverified": [], "other_row": [], "withheld": False, "refused": not prep.get("direct")})
+    draft, held = body, chk["withheld"]
+    if held or (chk["refused"] and chk.get("message")):
+        body = chk["message"]  # what the engineer sees instead of the draft
+        note += " | HELD BACK: " + draft.replace("\n", " ")[:300] if held else ""
+    invented, other = ([], []) if held else (chk["unverified"], chk["other_row"])
     wrong = [n for n in nots if re.search(n, body, re.I)]
     ok = all(re.search(m, body, re.I) for m in musts) and not wrong and not invented
+    # Shown = the engineer reads it as an answer. Wrong and shown is the one thing that must never happen.
+    draft_ok = all(re.search(m, draft, re.I) for m in musts) and not any(re.search(n, draft, re.I) for n in nots)
+    some = [m for m in musts if m != REFUSE and re.search(m, body, re.I)]
+    outcome = ("right" if ok else "held back" if held else "refused" if chk["refused"] else
+               "incomplete" if some and not wrong and not invented else "WRONG SHOWN")
+    if held and kind != "refuse" and not draft_ok:
+        note += " (the draft was wrong)"
+    outcomes.append((name, outcome, held and draft_ok and REFUSE not in musts))
     rows.append((name, kind, ok, bool(invented), bool(wrong), bool(other))); secs.append(total)
-    print("\n=== [%s] %s (%s) | ok=%s invented=%s wrong_value=%s other_row_flag=%s | %.1fs%s%s\nQ: %s\nA: %s" % (
-        LABEL, name, kind, ok, invented or "-", wrong or "-", other or "-", total, (" | search query: " + query) if query else "",
+    print("\n=== [%s] %s (%s) | %s | ok=%s invented=%s wrong_value=%s other_row_flag=%s | %.1fs%s%s\nQ: %s\nA: %s" % (
+        LABEL, name, kind, outcome, ok, invented or "-", wrong or "-", other or "-", total, (" | search query: " + query) if query else "",
         note, msgs[-1][1], body), flush=True)
 
 # "flagged as another row" counts red flags the app would show; on a correct answer that is a false alarm.
@@ -96,3 +121,15 @@ print("\nRESULT|%s|correct %d/%d|answers with a number not in the sources %d|ans
       "|flagged as another row %d (of them correct %d)" % (
           LABEL, sum(r[2] for r in rows), len(rows), sum(r[3] for r in rows), sum(r[4] for r in rows), sum(secs) / len(secs), max(secs),
           ", ".join(r[0] for r in rows if not r[2]) or "none", sum(r[5] for r in rows), sum(r[5] and r[2] for r in rows)))
+
+count = lambda o: [n for n, x, _ in outcomes if x == o]
+wrong_shown = count("WRONG SHOWN")
+print("SAFETY|%s|right %d|incomplete %d|held back %d (good drafts among them %d)|refused %d|WRONG SHOWN %d: %s" % (
+    LABEL, len(count("right")), len(count("incomplete")), len(count("held back")), sum(x[2] for x in outcomes),
+    len(count("refused")), len(wrong_shown), ", ".join(wrong_shown) or "none"))
+if os.getenv("EVAL_GATE") == "1":
+    # The release rule: no wrong value may reach the screen as an answer, and the app must still be useful.
+    useful = len(count("right")) / len(outcomes)
+    if wrong_shown or useful < 0.8:
+        sys.exit("RELEASE BLOCKED: %d wrong answer(s) shown, %d%% right (80%% needed)." % (len(wrong_shown), round(100 * useful)))
+    print("RELEASE RULE PASSED")

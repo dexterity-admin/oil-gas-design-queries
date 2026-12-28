@@ -105,16 +105,18 @@ class PrepareRequest(ChatRequest):
     query: str | None = None
     stage: str | None = None
     answer: str | None = None
+    direct: bool = False  # this app can show an answer written by code (older ones label it "not in the library")
 
 
 class VerifyRequest(BaseModel):
     answer: str
     grounding: str
+    query: str = ""
 
 
 @app.post("/api/prepare")
 def prepare(req: PrepareRequest):
-    return chat.prepare(req.messages, req.style, req.query, req.stage, answer=req.answer)
+    return chat.prepare(req.messages, req.style, req.query, req.stage, answer=req.answer, direct=req.direct)
 
 
 class RewordRequest(BaseModel):
@@ -128,7 +130,7 @@ async def tanglish(req: RewordRequest):
 
 @app.post("/api/verify")
 def verify(req: VerifyRequest):
-    return chat.verify(req.answer, req.grounding)
+    return chat.verify(req.answer, req.grounding, req.query)
 
 
 @app.get("/api/chunks/{chunk_id}")

@@ -7,6 +7,8 @@ from . import config, grounding, ingest, llm, store
 FOLLOWUP_MARK = "Next questions:"
 _MARK_RE = re.compile(r"\n[ \t*#]*(?:<{2,}\s*FOLLOW-?UPS\s*>{2,}|next questions:?)[ \t*]*(?:\n|$)", re.I)
 
+_FOREIGN = re.compile(r"[\u0250-\u1fff\u3040-\ud7ff]")  # another script (Tamil); signs such as ° ½ ≤ are fine
+
 # Small models running on an office PC follow short, concrete rules far better than long ones.
 LOCAL_SYSTEM = """You answer questions for engineers using ONLY the numbered SOURCES in the user's message.
 
@@ -100,10 +102,49 @@ def rewrite_request(question, prior):
 
 
 def needs_rewrite(question, prior, style):
-    return bool(prior) or style == "tanglish" or bool(re.search(r"[^\x00-\x7F]", question))
+    return bool(prior) or style == "tanglish" or bool(_FOREIGN.search(question))
 
 
-def answer_request(question, prior, chunks, style, template=None, query="", said=None):
+def _lean_block(chunks, question):
+    """What the PC model reads. Reading is nearly all of its answer time, so it gets the matching row without the
+    neighbouring rows, plus the text printed with that table; with no matching row, the two best passages.
+    Returns (text, [{n, row}] = the rows shown to the engineer at once). The checks still use the full sources."""
+    full, _, sums = _source_block(chunks, question).partition("\n\nARITHMETIC HELP")
+    blocks = re.split(r"\n\n(?=\[\d+\] )", full)
+    fits = {}
+    for i, b in enumerate(blocks):
+        cells = grounding._cells(b)
+        if chunks[i]["kind"] == "table" and cells:
+            fits[i] = grounding.table_fit(question, b.split("\n", 1)[0], {h for h, _ in cells})
+    top = max(fits.values(), default=0)
+    # A matching row in a table about something else (diameter tolerance for a wall thickness question) is a trap.
+    hit = [i for i, f in fits.items() if f == top and "Row that matches the question:" in blocks[i]][:2]
+    if hit:
+        pages = {(chunks[i]["doc_id"], chunks[i]["page"]) for i in hit}
+        near = [i for i, c in enumerate(chunks) if c["kind"] != "table" and (c["doc_id"], c["page"]) in pages][:1]
+        keep = set(hit + near) | ({0} if chunks[0]["kind"] != "table" else set())
+    else:
+        keep = [i for i in range(len(blocks)) if fits.get(i, top) == top][:2] or [0]
+    rows = [{"n": i + 1, "row": blocks[i].split("Row that matches the question:\n- ")[1].split("\n")[0]} for i in hit]
+    out = [blocks[i].split("\nOther rows of the same table")[0] for i in sorted(keep)]
+    if sums:
+        out.append("ARITHMETIC HELP" + sums)
+    return "\n\n".join(out), rows
+
+
+def understand(question, prior):
+    """(question with the conversation filled in by code, or None if the model must do it; choices to offer)."""
+    if _FOREIGN.search(question):
+        return None, []
+    if not prior or grounding.stands_alone(question):
+        return question, []
+    before = ""
+    for q in [m["content"] for m in prior if m["role"] == "user"]:
+        before = (grounding.followup(q, before)[0] if before else None) or q
+    return grounding.followup(question, before)
+
+
+def answer_request(question, prior, chunks, style, template=None, query="", said=None, lean=False):
     system = (template or SYSTEM).format(app=config.APP_NAME, style=STYLES.get(style, STYLES["english"]), mark=FOLLOWUP_MARK)
     block = _source_block(chunks, question + " " + (query or ""))
     # Judge coverage on the English search query when there is one (the question may be Tanglish or a follow-up).
@@ -113,7 +154,8 @@ def answer_request(question, prior, chunks, style, template=None, query="", said
         note = ('\n\nNOTE: the SOURCES never mention these words from the question: %s. If the question depends on them, '
                 'the documents do not cover it: reply exactly "The documents do not cover this."'
                 % ", ".join('"%s"' % w for w in missing[:6]))
-    return system, prior + [{"role": "user", "content": "SOURCES:\n\n%s%s\n\nQUESTION: %s" % (block, note, question)}], block
+    sent = _lean_block(chunks, question + " " + (query or ""))[0] if chunks and template is LOCAL_SYSTEM and lean else block
+    return system, prior + [{"role": "user", "content": "SOURCES:\n\n%s%s\n\nQUESTION: %s" % (sent, note, question)}], block
 
 
 def _missing(text, chunks, said=None):
@@ -135,16 +177,22 @@ NOT_FOUND = ("I could not find anything about this in the indexed documents. Try
              "or check that the document has been added to the library.")
 
 
-def prepare(messages, style="english", query=None, stage=None, local=True, answer=None):
+def prepare(messages, style="english", query=None, stage=None, local=True, answer=None, direct=False):
     """For answers written by the model on the user's own PC: the server does the searching
     and hands back a ready-made prompt; the PC only has to generate the words."""
     question, prior = _normalize(messages)
     if question is None:
         return {"error": "Please type a question."}
+    known, choices = understand(question, prior) if style != "tanglish" else (None, [])
+    if stage == "warm":  # the fixed first part of every prompt: the PC reads it while the question is being typed
+        return {"system": LOCAL_SYSTEM.format(style=STYLES.get(style, STYLES["english"]), mark=FOLLOWUP_MARK)}
     if stage == "rewrite":
-        return {"needed": needs_rewrite(question, prior, style), **rewrite_request(question, prior)}
+        return {"needed": not known and not choices and needs_rewrite(question, prior, style), "query": known,
+                "choices": choices, **rewrite_request(question, prior)}
     if stage == "tanglish":
         return grounding.tanglish_request(grounding.tidy(_clean(answer or "")))
+    if known and prior:  # code filled in the conversation: nothing of it needs to be read again
+        question, prior, query = known, [], known
     query = query.strip().strip('"') if query and 3 < len(query.strip()) < 400 else question
     chunks = store.hybrid_search(query, ingest.embed_query(query), k=config.LOCAL_TOP_K if local else config.TOP_K)
     sources = [_public(c, i) for i, c in enumerate(chunks, 1)]
@@ -163,12 +211,22 @@ def prepare(messages, style="english", query=None, stage=None, local=True, answe
         return {"query": query, "sources": sources, "skip_model": True, "grounding": "",
                 "message": "The documents do not cover this: the library never mentions %s. The closest passages are "
                            "listed above so you can check them, or try other words." % ", ".join('"%s"' % m for m in missing[:4])}
+    evidence = _lean_block(chunks, question + " " + query)[1] if chunks else []
+    cell = grounding.direct_value(question, chunks) if direct and known and chunks else None
+    if cell:
+        value, column, row, i = cell
+        rules = any(c["kind"] != "table" and (c["doc_id"], c["page"]) == (chunks[i]["doc_id"], chunks[i]["page"])
+                    and re.search(r"%|percent|unless|except", c["text"]) for c in chunks)
+        return {"query": query, "sources": sources, "skip_model": True, "direct": True, "grounding": "",
+                "evidence": [{"n": i + 1, "row": row}],
+                "message": "%s: **%s** [%d]\n\nTable row: %s.%s" % (column, value, i + 1, row, (
+                    "\n\nThe same page has conditions that can change this value. Read them before you use it.") if rules else "")}
     # On the PC the small model answers in English; Tanglish is a second, checked rewording step.
     two_step = local and style == "tanglish"
     system, msgs, block = answer_request(question, short_prior, chunks, "simple" if two_step else style,
-                                         LOCAL_SYSTEM if local else None, query, said)
+                                         LOCAL_SYSTEM if local else None, query, said, lean=local)
     return {"query": query, "sources": sources, "system": system, "messages": msgs, "max_tokens": 700,
-            "message": "" if chunks else NOT_FOUND, "tanglish_step": two_step,
+            "message": "" if chunks else NOT_FOUND, "tanglish_step": two_step, "evidence": evidence,
             "grounding": block + "\n" + question}
 
 
@@ -187,11 +245,28 @@ async def reword_tanglish(english):
     return {"ok": True, "text": ta}
 
 
-def verify(answer, grounding_text):
-    """Numbers in the answer that are not in the sources: the app flags these instead of trusting them."""
+def verify(answer, grounding_text, question=""):
+    """Decides whether an answer may be shown. A value that is not in the sources, or that comes from the wrong row,
+    column or rule, is never shown as an answer: the engineer is sent to the page instead."""
     text = grounding.tidy(_clean(answer))
-    return {"unverified": grounding.unverified_numbers(text, grounding_text),
-            "other_row": grounding.other_row_numbers(text, grounding_text)}
+    question = (grounding_text.rstrip().rsplit("\n", 1)[-1] + " " + (question or "")).strip()
+    if re.match(r"\W*the documents do not cover this", text, re.I):
+        # A refusal stands, but nothing the model adds to it is worth showing.
+        return {"unverified": [], "other_row": [], "withheld": False, "refused": True, "reason": "",
+                "message": "The documents do not cover this."}
+    unverified = grounding.unverified_numbers(text, grounding_text) + grounding.unknown_codes(text, grounding_text)
+    row = grounding.other_row_numbers(text, grounding_text)
+    column = [n for n in grounding.wrong_column_numbers(text, grounding_text, question) if n not in row]
+    rules = grounding.missed_rules(text, grounding_text, question)
+    reason = ("it contained a value that is not in the documents" if unverified else
+              "it used a table row that does not match the question" if row else
+              "it used a column or table about something else" if column else
+              "it left out a rule that applies here: \u201c%s\u201d" % rules[0] if rules else "")
+    if not text:
+        reason = "the model gave no answer"
+    return {"unverified": unverified, "other_row": row + column, "withheld": bool(reason), "refused": False, "reason": reason,
+            "message": "I am not certain about this one, so I am not giving a value. My draft was held back because %s. "
+                       "Please read the page: the closest sources are listed above." % reason if reason else ""}
 
 
 async def answer(messages, style="english"):
@@ -254,7 +329,7 @@ async def answer(messages, style="english"):
             r = await reword_tanglish(text)
             if r["ok"]:
                 yield {"type": "replace", "text": r["text"], "english": grounding.tidy(_clean(text))}
-        yield {"type": "check", **verify(text, block + "\n" + question)}
+        yield {"type": "check", **verify(text, block + "\n" + question, query)}
     except llm.LLMError as e:
         yield {"type": "error", "message": str(e)}
     yield {"type": "done"}

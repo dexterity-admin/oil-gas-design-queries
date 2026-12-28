@@ -234,6 +234,8 @@ details.meta[open] summary{margin-bottom:8px}details.meta .trace{text-transform:
 
 .chk{font:400 11.5px/1.5 var(--mono);margin-top:8px;padding:6px 10px;border:1px solid var(--line);border-radius:4px}
 .chk b{font:700 10.5px var(--display);letter-spacing:.14em;margin-right:8px}
+.ev{font:400 12.5px/1.5 var(--mono);margin:8px 0;padding:7px 10px;border:1px dashed var(--line);border-radius:4px}
+.ev b{font:700 10.5px var(--display);letter-spacing:.14em;margin-right:8px;color:var(--mute)}
 .chk.ok{color:var(--mute)}.chk.ok b{color:var(--ok)}
 .chk.bad{border-color:var(--bad);color:var(--ink);background:rgba(255,107,107,.08)}.chk.bad b{color:var(--bad)}
 

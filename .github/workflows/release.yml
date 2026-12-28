@@ -12,7 +12,10 @@ permissions:
   contents: write
 concurrency: {group: release, cancel-in-progress: false}
 jobs:
+  answers:  # no release when the shipped model shows one wrong value on the test questions
+    uses: ./.github/workflows/answer-gate.yml
   release:
+    needs: answers
     runs-on: windows-latest
     timeout-minutes: 60
     env:

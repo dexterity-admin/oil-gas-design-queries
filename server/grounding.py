@@ -442,3 +442,202 @@ def tanglish_ok(english, tanglish):
     neg_en = bool(re.search(r"\b(not|no|never|without|cannot)\b", english, re.I))
     neg_ta = bool(re.search(r"\b(illai?|kudathu|koodathu|matt\w*|vendam)\b", tanglish, re.I))
     return bool(tamil) and len(tanglish) > 10 and neg_en == neg_ta
+
+
+# ---------- which column and table a value belongs to ----------
+def _canon(text):
+    """Lower case, with every way of writing the same thing turned into one ("wall thickness" -> "wt")."""
+    low = " " + re.sub(r"[^a-z0-9&#½¼¾⅛⅜⅝⅞.-]+", " ", text.lower()) + " "
+    for group in ALIASES:
+        to = group[1] if group[0] in ("cs", "ss", "las") else group[0]
+        for a in sorted(group, key=len, reverse=True):
+            if a != to:
+                low = low.replace(" %s " % a, " %s " % to)
+    return low
+
+
+def _word(w):
+    return _stem(w).rstrip("e")  # valve, valves -> valv
+
+
+def _content(text, ignore=_COMMON):
+    return {_word(w) for w in re.findall(r"[a-z][a-z-]*[a-z]", _canon(text)) if w not in ignore}
+
+
+def _cells(block):
+    """[(column header, value)] of the labelled rows in one source block of the prompt."""
+    return [tuple(cell.split(": ", 1)) for ln in block.splitlines() if ln.startswith("- ")
+            for cell in ln[2:].split("; ") if ": " in cell]
+
+
+def table_fit(question, heading, headers):
+    """How well the best column of a table fits what is asked ("wall thickness", "stainless steel")."""
+    asked = _content(question)
+    return max([len(asked & (_content(heading) | _content(h))) for h in headers], default=0)
+
+
+def _source_blocks(source_text):
+    return [b for b in re.split(r"\n\n(?=\[\d+\] |ARITHMETIC HELP)", source_text) if re.match(r"\[\d+\] ", b)]
+
+
+def _answer_body(answer):
+    return re.sub(r"(?m)^\s*\d+[.)]\s", " ", re.sub(r"\[\d{1,2}(?:\s*,\s*\d{1,2})*\]", " ", answer))
+
+
+def wrong_column_numbers(answer, source_text, question):
+    """Numbers that stand only in a column (or table) which fits the question less well than a competing one:
+    the stainless tolerance given for carbon steel, the diameter tolerance given for wall thickness."""
+    asked, spots, prose = _content(question), [], []
+    for b in _source_blocks(source_text):
+        head, _, rest = b.partition("\n")
+        cells = _cells(rest)
+        if not cells:
+            prose.append(rest)
+            continue
+        for h, v in cells:
+            nums = {abs(x) for x, _, _ in _numbers(_frac(v))}
+            if nums:
+                spots.append((head, _content(head), h, _content(h), nums))
+    free = {abs(v) for v, _, _ in _numbers(_frac(question + "\n" + "\n".join(prose)))}
+    if "ARITHMETIC HELP" in source_text:
+        free |= {abs(v) for v, _, _ in _numbers(source_text.split("ARITHMETIC HELP", 1)[1])}
+    fit = lambda s: len(asked & (s[1] | s[3]))
+    bad = []
+    for v, _, raw in _numbers(_frac(_answer_body(answer))):
+        own = [s for s in spots if abs(v) in s[4]]
+        if not own or abs(v) in free or raw in bad:
+            continue
+        best = max(map(fit, own))
+        for o in spots:
+            if fit(o) <= best:
+                continue
+            # Columns compete when they hold the same kind of thing: "hold time" does not compete with "settlement points".
+            if any((s[3] & o[3]) if s[0] == o[0] else ((s[1] | s[3]) & (o[1] | o[3])) for s in own):
+                bad.append(raw)
+                break
+    return bad
+
+
+def missed_rules(answer, source_text, question):
+    """Rules ("reduce by 25 percent where valves are present") whose special condition is in the question while the
+    calculated value is not in the answer."""
+    given, out = {v for v, _, _ in _numbers(answer)}, {}
+    asked = _content(question)
+    for sent, value in re.findall(r'(?m)^- Rule "(.*)" -> .*= (%s)$' % NUM, source_text):
+        key = sent[:60]
+        home = next((b for b in _source_blocks(source_text) if key in re.sub(r"\s+", " ", b)), "")
+        usual = set()
+        for s in re.split(r"(?<=[.;])\s+", re.sub(r"\s+", " ", home)):
+            if key not in s and not re.search(r"(?:percent|%)", s):
+                usual |= _content(s)
+        if asked & (_content(sent) - usual):
+            out.setdefault(sent, []).append(float(value))
+    return [s for s, vals in out.items() if not any(abs(v - g) < 0.006 for v in vals for g in given)]
+
+
+def unknown_codes(answer, source_text):
+    """Grades and sizes such as A333 or M24 that stand in neither the sources nor the question."""
+    have = {t.lower() for t in re.findall(r"[A-Za-z]{1,4}\d+[A-Za-z]?\b", source_text)}
+    return list(dict.fromkeys(t for t in re.findall(r"\b[A-Z]{1,4}\d+[A-Za-z]?\b", _answer_body(answer)) if t.lower() not in have))
+
+
+# ---------- answers written by code, without the model ----------
+# Only words that cannot change what is asked. "high", "minimum", "below", "not", "after" must all be accounted for.
+_FILLER = set("""the and for what which how many much does have has are was should shall use used using need needed needs
+give tell me please with pipe pipes required value per from this that you your can""".split())
+
+
+def _strict_words(text):
+    return {_word(w) for w in re.findall(r"[a-z][a-z-]{2,}|\b(?:od|id|dn|nb|wt|no)\b", text.lower()) if w not in _FILLER}
+
+
+def direct_value(question, chunks):
+    """(value, column, row text, chunk index) when one table cell answers the question and EVERY word and number of the
+    question is accounted for by that cell's row, column and heading. Anything left over means None: the model
+    answers and is checked. ("20 m high tank" is not "20 m diameter tank".)"""
+    fq = _frac(question)
+    qtokens, qnums = _tokens(fq), _query_numbers(fq)
+    asked, asked_x = _strict_words(question), _strict_words(expand(question))
+    found = []
+    for n, c in enumerate(chunks):
+        if c["kind"] != "table":
+            continue
+        rows = _upright(_rows(c["text"]))
+        if len(rows) < 3 or not all(rows[0]) or len(set(rows[0])) != len(rows[0]):
+            continue
+        head, body = rows[0], rows[2:]
+        sized = lambda h: bool(set(re.findall(r"[a-z]+", h.lower())) & {"nps", "nb", "dn"})
+        keys = [i for i in range(len(head)) if _is_key(i, [r[i] for r in body]) or sized(head[i])]
+        hits = []
+        for r in body:
+            m = {i: _cell_match(r[i], head[i], qtokens, qnums) for i in keys}
+            if None not in m.values() and 2 in m.values():
+                hits.append((r, [i for i in keys if m[i] == 2]))
+        if len(hits) != 1:
+            continue
+        r, by = hits[0]
+        bare = lambda h: re.sub(r"\(.*?\)|\bin (?:mm|inch|m)\b", "", h)
+        target = [i for i in range(len(head)) if i not in by and r[i] and _strict_words(bare(head[i]))
+                  and _strict_words(bare(head[i])) <= asked_x]
+        if len(target) != 1:
+            continue
+        t = target[0]
+        known = _strict_words(expand(" ".join([head[t]] + [head[i] + " " + r[i] for i in by] + [c["heading"], c["name"]])))
+        if asked - known:
+            continue
+        used = {v for i in by for v, us in qnums if us & (_label_units(head[i]) | {_range(r[i])[1]})}
+        used |= {_num(x) for i in by for x in re.findall(NUM, r[i])}
+        row_tokens = " ".join(_tokens(" ".join(r)))
+        if any(v not in used for v, _ in qnums) or any(
+                x not in row_tokens for x in qtokens if re.search(r"\d", x) and re.search(r"[a-z#]", x)):
+            continue
+        found.append((r[t], head[t], "; ".join("%s: %s" % (h, v) for h, v in zip(head, r) if v), n))
+    return found[0] if len({f[0] for f in found}) == 1 else None
+
+
+# ---------- follow-ups understood by code ----------
+_ITEM = re.compile(r"\b(?:nps|dn|nb|class|sch(?:edule)?)\s*\d+(?:[ -]\d/\d|\.\d+|/\d+)?[a-z]?\b|\b[a-z]{1,2}\d+[a-z]?\b|\b\d+\s?#|"
+                   r"\b\d+(?:[ -]\d/\d|\.\d+|/\d+)?\s*(?:inch(?:es)?\b|in\b|\"|mm\b|m\b|°?\s?c\b)", re.I)
+_ASIDE = re.compile(r"^\s*(?:(?:and|ok|okay|so|then)\b[\s,]*)?(?:(?:what|how)\s+about|same\s+for|for|with)?\b", re.I)
+_LEANS = set("""it its that this those these they them same one ones other others another also there previous earlier else
+instead smaller larger bigger shorter longer then he she both either neither such more less why""".split())
+
+
+def _shape(item):
+    kind = re.sub(r"[\d./ -]+", "9", item.lower())
+    return kind.replace("inches", "inch").replace('9"', "9inch").replace("9in", "9inch").replace("inchch", "inch").replace("°", "")
+
+
+def followup(question, before):
+    """"What about M24?" after a question on M20 -> the full question, without the model.
+    Returns (question or None, [choices when it could mean more than one thing])."""
+    lead = _ASIDE.match(question)
+    rest = question[lead.end():].strip(" ?.!,")
+    if not lead.group(0).strip() or not rest:
+        return None, []
+    items = [m.group(0).strip() for m in _ITEM.finditer(rest)]
+    left = _strict_words(_ITEM.sub(" ", rest))
+    if not items or re.search(r"\d", _ITEM.sub(" ", rest)) or left - _strict_words(before):
+        return None, []
+    options = [before]
+    for it in items:
+        spots = [m for m in _ITEM.finditer(before) if _shape(m.group(0).strip()) == _shape(it)]
+        if not spots:
+            return None, []
+        grown = []
+        for o in options:
+            for s in spots:
+                old = s.group(0).strip()
+                if o.count(old) == 1:
+                    grown.append(o.replace(old, it))
+        options = grown
+    options = list(dict.fromkeys(options))
+    return (options[0], []) if len(options) == 1 else (None, options[:3])
+
+
+def stands_alone(question):
+    """True when a question asked later in a chat needs nothing from the questions before it."""
+    words = re.findall(r"[a-z][a-z-]+", question.lower())
+    if not words or set(words) & _LEANS or words[0] in ("and", "or", "but", "so", "for"):
+        return False
+    return len(_strict_words(question)) + len(_ITEM.findall(question)) >= 4

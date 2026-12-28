@@ -235,8 +235,9 @@ function render() {
         `<button class="slip${s === activeSrc ? ' on' : ''}${enter(bot.found, 'in', i * 60)}" data-i="${idx + 1}" data-n="${s.n}"><span class="n">${s.n}</span><b>${esc(s.doc)}</b><span>${esc(s.doc_kind)} · ${esc(s.loc)}</span></button>`).join('') + '</div>';
     }
     const live = bot.stages && last && busy;
+    if (bot.evidence?.length && !bot.none) a += bot.evidence.map((e) => `<div class="ev"><b>ROW ON THE PAGE [${e.n}]</b>${esc(e.row)}</div>`).join('');
     if (live) a += pipeHtml(bot) + `<div class="trace" id="liveTrace">${traceHtml(bot, true)}</div><div class="card${enter(bot.wrote)}" id="liveCard" data-i="${idx + 1}" hidden></div>`;
-    else if (text) a += `<div class="card${bot.none ? ' none' : ''}" data-i="${idx + 1}">${bot.none ? '<div class="cap">Not in the library</div>' : ''}${md(text)}</div>`;
+    else if (text) a += `<div class="card${bot.none || bot.held ? ' none' : ''}" data-i="${idx + 1}">${bot.held ? '<div class="cap">Not certain · read the page</div>' : bot.none ? '<div class="cap">Not in the library</div>' : ''}${md(text)}</div>`;
     if (text && !live && bot.unverified && !bot.cut) a += bot.unverified.length
       ? `<div class="chk bad${enter(bot.at)}"><b>CHECK THE SOURCE</b>${bot.unverified.map(esc).join(', ')} ${bot.unverified.length > 1 ? 'are' : 'is'} not found in the cited documents. Do not use ${bot.unverified.length > 1 ? 'these values' : 'this value'} without checking.</div>`
       : bot.otherRow?.length
@@ -359,24 +360,55 @@ async function askLocal(bot, history) {
   if (rw.needed) {
     query = ''; await localLLM(rw, (t) => { query += t; trace(bot, 'Reading it as: “' + query.replace(/<\/?think>/g, '').trim() + '”', 'rw', true); });
     query = query.replace(/<\/?think>/g, '').trim();
-  }
+  } else if (rw.choices?.length) { // it could mean two things: ask, never guess
+    trace(bot, 'This could mean more than one thing', 'hit'); bot.choice = true;
+    bot.content = 'Which one do you mean?\n\nNext questions:\n' + rw.choices.map((c) => '- ' + c).join('\n'); stage(bot, 'Write'); return;
+  } else if (rw.query) { query = rw.query; if (history.length > 1) trace(bot, 'Reading it as: “' + query + '”', 'rw'); }
   stage(bot, 'Search'); trace(bot, `Searching ${lib ? lib.documents + ' documents, ' + lib.chunks + ' passages' : 'the library'}`, 'search');
-  const prep = await (await post('api/prepare', { messages: history, style, query })).json();
+  const prep = await (await post('api/prepare', { messages: history, style, query, direct: true })).json();
+  bot.evidence = prep.evidence || [];
   showSources(bot, prep.sources, prep.query);
+  if (prep.direct) { // one table cell answers it and every word of the question is accounted for: no model needed
+    trace(bot, 'Read straight from the table', 'hit'); bot.by = 'the document itself, no AI model'; bot.content = prep.message; bot.unverified = []; bot.otherRow = []; stage(bot, 'Write'); return;
+  }
   if (!prep.sources.length || prep.skip_model) { trace(bot, 'The library does not cover this question', 'hit'); bot.none = true; bot.content = prep.message; stage(bot, 'Write'); closeRef(); return; }
   stage(bot, 'Read');
-  const end = await localLLM(prep, (t) => { wrote(bot); bot.content += t; stage(bot, 'Write'); }, noteTaker(bot));
+  let draft = ''; // held until every value is checked: a wrong number must never be on screen, not even while writing
+  const end = await localLLM(prep, (t) => { wrote(bot); draft += t; stage(bot, 'Write'); }, noteTaker(bot));
+  draft = tidy(draft); trace(bot, 'Checking every value against the page', 'hit');
+  const chk = await (await post('api/verify', { answer: draft, grounding: prep.grounding, query: prep.query || '' })).json();
+  if (!release(bot, draft, chk)) return;
   if (end === 'length') bot.error = 'This answer reached its length limit and may be incomplete.';
-  bot.content = tidy(bot.content);
   if (prep.tanglish_step) { // the PC's small model cannot write Tanglish reliably: the office model rewords, code checks it
     const english = split(bot.content).text; await penDone(bot);
     trace(bot, 'Asking the office model to reword in Tanglish', 'rw');
     const r = await (await post('api/tanglish', { answer: english })).json();
     if (r.ok) { bot.english = english; bot.content = r.text; bot.shown = 0; } else trace(bot, r.reason, 'hit');
   }
-  if (end !== 'stop') return; // an unfinished answer gets no check mark
-  const chk = await (await post('api/verify', { answer: bot.english || bot.content, grounding: prep.grounding })).json();
-  bot.unverified = chk.unverified; bot.otherRow = chk.other_row || [];
+  if (end !== 'stop') { delete bot.unverified; delete bot.otherRow; } // an unfinished answer gets no check mark
+}
+// Shows a checked answer, or sends the engineer to the page instead. Returns true when the answer may be shown.
+function release(bot, draft, chk) {
+  const doubt = chk.withheld || chk.unverified?.length || chk.other_row?.length;
+  if (doubt) {
+    bot.held = true; bot.content = chk.message || 'I am not certain about this one, so I am not giving a value. Please read the page: the closest sources are listed above.';
+    trace(bot, 'Draft held back: ' + (chk.reason || 'a value did not match the page'), 'hit');
+    const n = bot.evidence?.[0]?.n, s = bot.sources.find((x) => x.n === n) || bot.sources[0]; if (s && innerWidth > 1100) openSource(s);
+    return false;
+  }
+  if (chk.refused) { bot.none = true; bot.content = chk.message; return false; }
+  bot.content = draft; bot.unverified = chk.unverified; bot.otherRow = chk.other_row || [];
+  return true;
+}
+// The model is loaded, and reads the fixed part of its instructions, while the question is still being typed.
+let warmed = 0;
+async function warm() {
+  if (busy || !local || !['ready', 'running'].includes(local.state) || Date.now() - warmed < 240000) return;
+  warmed = Date.now();
+  try {
+    const w = await (await post('api/prepare', { messages: [{ role: 'user', content: '-' }], style, stage: 'warm' })).json();
+    if (w.system) await post('llm/v1/chat/completions', { temperature: 0, max_tokens: 1, messages: [{ role: 'system', content: w.system + (local?.system_suffix || '') }, { role: 'user', content: 'SOURCES:' }] });
+  } catch { warmed = 0; } // only a head start: the question itself reports any real problem
 }
 // Small models sometimes tack the refusal sentence onto a real answer; a real answer wins.
 function tidy(a) {
@@ -384,7 +416,7 @@ function tidy(a) {
   return s.length > 25 ? s : a.trim();
 }
 async function askServer(bot, history) {
-  let ended = false;
+  let ended = false, draft = '', checked = false;
   const res = await post('api/chat', { style, messages: history });
   await readLines(res, (line) => {
     const ev = JSON.parse(line);
@@ -393,13 +425,14 @@ async function askServer(bot, history) {
       if (ev.query && ev.query.toLowerCase() !== history[history.length - 1].content.toLowerCase()) trace(bot, 'Reading it as: “' + ev.query + '”', 'rw');
       showSources(bot, ev.sources, ev.query); stage(bot, 'Read');
     } else if (ev.type === 'thinking') noteTaker(bot)(ev.text);
-    else if (ev.type === 'check') { bot.unverified = ev.unverified; bot.otherRow = ev.other_row || []; }
+    else if (ev.type === 'check') { checked = true; const text = bot.content; bot.content = ''; if (release(bot, bot.english || tidy(draft), ev) && bot.english) bot.content = text; }
     else if (ev.type === 'status' && /tanglish/i.test(ev.message)) trace(bot, 'Rewording in Tanglish, then checking every number', 'rw');
     else if (ev.type === 'replace') { bot.english = ev.english; bot.content = ev.text; bot.shown = 0; }
-    else if (ev.type === 'delta') { wrote(bot); bot.content += ev.text; stage(bot, 'Write'); if (/^(The documents do not cover this|I could not find anything)/.test(bot.content)) bot.none = true; }
-    else if (ev.type === 'done') ended = true;
+    else if (ev.type === 'delta') { wrote(bot); draft += ev.text; stage(bot, 'Write'); }
+    else if (ev.type === 'done') { ended = true; if (!checked && draft) { bot.content = draft; bot.none = /^(The documents do not cover this|I could not find anything)/.test(draft); } }
     else if (ev.type === 'error') { bot.error = ev.message; render(); }
   });
+  if (!ended && !bot.error) throw new Error('The answer was cut off. Ask again.');
 }
 async function ask(q, forceServer = false) {
   q = q.trim(); if (!q || busy) return;
@@ -434,7 +467,7 @@ async function ask(q, forceServer = false) {
 $('composer').addEventListener('submit', (e) => { e.preventDefault(); const v = $('input').value; $('input').value = ''; grow(); ask(v); });
 $('input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); } });
 function grow() { const i = $('input'); i.style.height = 'auto'; i.style.height = Math.min(i.scrollHeight, 150) + 'px'; }
-$('input').addEventListener('input', grow);
+$('input').addEventListener('input', () => { grow(); warm(); });
 
 // ---------- source sheet: the cited page, highlighted, with a title block ----------
 async function openSource(s) {
