@@ -371,7 +371,7 @@ def unverified_numbers(answer, source_text):
     body = re.sub(r"\[\d{1,2}(?:\s*,\s*\d{1,2})*\]", " ", answer)          # citations
     body = re.sub(r"(?m)^\s*\d+[.)]\s", " ", body)                           # list numbering
     known = [v for v, _, _ in _numbers(source_text)]
-    worked_out = [_num(x) for x in re.findall(r"(?m)^- Rule .* = (%s)$" % NUM, source_text)]
+    worked_out = [_num(x) for x in re.findall(r"percent(?: of %s)? = (%s)" % (NUM, NUM), source_text)]
     # "reduce by 25 percent" legitimately brings 0.75 and 75 into a shown calculation.
     for pct in re.findall(r"(%s)\s*(?:percent|%%)" % NUM, source_text):
         known += [float(pct) / 100, 1 - float(pct) / 100, 1 + float(pct) / 100, 100 - float(pct), 100 + float(pct)]
