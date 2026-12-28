@@ -8,13 +8,14 @@ mod model;
 mod web;
 
 use std::sync::{LazyLock, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dexwin::update::Updater;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 static URL: OnceLock<String> = OnceLock::new();
+static BORN: LazyLock<Instant> = LazyLock::new(Instant::now);
 static UPDATER: LazyLock<Updater> = LazyLock::new(|| Updater::new("ask", model::VERSION, model::DATA.join("updates")));
 
 // ---------- in-app updates, called by the page (the update bar) ----------
@@ -68,7 +69,11 @@ fn show(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into())) // the splash first
+    // Straight to the page: it is served from memory by this program, so a splash page first would only add a second load.
+    let Some(url) = URL.get().and_then(|u| tauri::Url::parse(u).ok()) else {
+        return model::log("window could not open: the page address is missing");
+    };
+    let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
         .title(model::APP)
         .inner_size(1280.0, 820.0)
         .min_inner_size(420.0, 480.0)
@@ -80,22 +85,20 @@ fn show(app: &AppHandle) {
             }
             ok
         })
+        .on_page_load(|_, p| {
+            if matches!(p.event(), tauri::webview::PageLoadEvent::Finished) {
+                model::log(&format!("page ready {} ms after start", BORN.elapsed().as_millis()));
+            }
+        })
         .build();
     match built {
-        Ok(w) => {
-            let url = URL.get().cloned().unwrap_or_default();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(120)); // the splash is only the first frame; nobody waits for it
-                if let Ok(u) = tauri::Url::parse(&url) {
-                    let _ = w.navigate(u);
-                }
-            });
-        }
+        Ok(_) => model::log(&format!("window open {} ms after start", BORN.elapsed().as_millis())),
         Err(e) => model::log(&format!("window could not open: {e}")),
     }
 }
 
 fn main() {
+    LazyLock::force(&BORN);
     let headless = std::env::args().any(|a| a == "--no-window");
     let app = tauri::Builder::default()
         // Must come first: a second copy hands over to the running one here and ends.

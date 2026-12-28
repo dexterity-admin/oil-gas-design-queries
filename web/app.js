@@ -23,7 +23,7 @@ function enter(t, cls = 'in', d = 0) {
 }
 
 // ---------- theme + answer language ----------
-const setTheme = (t) => { document.documentElement.dataset.theme = t; store.set('theme', t); };
+const setTheme = (t) => { document.documentElement.dataset.theme = t; store.set('theme', t); if (window.dxReady && !messages.length) render(); };
 setTheme(store.get('theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
 $('themeBtn').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 let style = store.get('style', 'english');
@@ -194,40 +194,37 @@ function split(content) {
 }
 
 // ---------- the thread ----------
-// Progress: one line that fills towards the usual answer time of this PC. It is redrawn once a second, by the clock,
-// and not by an endless animation: those took over a third of a processor core away from the model.
+// Progress: a glass line with a valve after each step. The liquid runs up to the step being worked on, and through the long
+// "Read" stretch it follows the usual answer time of this PC. It moves once a second, in a few small steps: an endless
+// animation here once took a third of a processor core away from the model.
+const MARKS = [0, .17, .36, .80, 1];
 function pipeHtml(stages, stage, clock, fill = 0) {
-  return `<div class="pipe" style="--p:${fill}">` + stages.map((s, i) => `<div class="st ${i < stage ? 'done' : i === stage ? 'now' : ''}"><i></i>${s}</div>`).join('') + `<span class="clock">${clock}</span></div>`;
+  const at = (MARKS[stage] + (MARKS[stage + 1] - MARKS[stage]) * (fill || .5)).toFixed(3);
+  return `<div class="pipe" style="--p:${at}"><div class="glass"><i></i></div><div class="steps">` +
+    stages.map((s, i) => `<span class="${i < stage ? 'done' : i === stage ? 'now' : ''}" style="--x:${(MARKS[i] + MARKS[i + 1]) / 2}">${s}</span>`).join('') + `</div><div class="clock">${clock}</div></div>`;
 }
 const usual = () => { const t = store.get('took', []).slice().sort((a, b) => a - b); return t[t.length >> 1] || 10; };
-const clockText = (secs) => `${secs} s <small>usually ${usual()} s</small>`;
-const filled = (secs) => Math.min(.94, secs / (usual() + 1)).toFixed(2);
+const clockText = (secs) => `<svg class="dial" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22"/><path class="arc" d="M10.6 37.4A19 19 0 1 1 37.4 37.4"/><path class="ticks" d="M10.6 37.4l3-3M5 24h4M10.6 10.6l3 3M24 5v4M37.4 10.6l-3 3M43 24h-4M37.4 37.4l-3-3"/><g style="transform:rotate(${Math.round(Math.min(1.15, secs / usual()) * 235 - 135)}deg)"><path class="hand" d="M24 27l-1.6-2L24 8l1.6 17z"/></g><circle class="hub" cx="24" cy="24" r="2.6"/></svg><b>${secs} s</b><small>usually ${usual()} s</small>`;
+const filled = (secs) => Math.min(.97, secs / (usual() + 1)).toFixed(2);
 // "NPS: 4; DN: 100; OD (mm): 114.3" drawn as what it is: a row of a table under its headings.
+const fields = (row) => row.split(/; (?=[^;:]+: )/).map((c) => { const k = c.indexOf(': '); return k < 0 ? ['', c] : [c.slice(0, k), c.slice(k + 2)]; });
 function rowHtml(e, i) {
-  const cells = e.row.split(/; (?=[^;:]+: )/).map((c) => { const k = c.indexOf(': '); return k < 0 ? ['', c] : [c.slice(0, k), c.slice(k + 2)]; });
-  return `<button class="ev" data-i="${i}" data-n="${e.n}" title="Open the page this row is on"><span class="n">${e.n}</span><span class="cells">${cells.map(([h, v]) => `<span><small>${esc(h)}</small>${esc(v)}</span>`).join('')}</span><span class="go">See it on the page</span></button>`;
+  return `<button class="ev" data-i="${i}" data-n="${e.n}" title="Open the page this row is on"><span class="n">${e.n}</span>${fields(e.row).map(([h, v]) => `<span class="f"><small>${esc(h)}</small>${esc(v)}</span>`).join('')}<span class="go">See the page</span></button>`;
 }
-// An answer read straight from one table cell: the value itself is the headline.
+// An answer read straight from one table cell: the value itself is stamped large on the plate.
 function answerHtml(bot, text) {
   const m = bot.direct && /^(.+?): \*\*(.+?)\*\* \[(\d+)\]/.exec(text);
-  return m ? `<div class="val"><span>${esc(m[1])}</span><strong>${esc(m[2])}</strong></div>` : md(text);
+  return m ? `<div class="val"><span>${esc(m[1])}</span><strong${m[2].length > 9 ? ' class="long"' : ''}>${esc(m[2])}</strong></div>` : md(text);
 }
+// The picture on the first page: the same render dry and with liquid; the liquid is let in along the line once.
+const RUN = 'M59 699L346 557L378 551L413 553L436 561L595 640L609 643L622 640L632 632L638 618L640 602L642 458L649 432L667 403L686 387L921 270L954 264L988 266L1011 274L1236 387L1255 403L1270 426L1279 452L1281 471L1282 585L1290 611L1304 635L1322 653L1332 660L1412 700';
 function hero() {
-  const docs = lib?.docs || [];
-  const starts = docs.slice(0, 3).map((d) => `<button data-q="What does ${esc(d.name.replace(/\.[a-z]+$/i, ''))} cover?">What does ${esc(d.name.replace(/\.[a-z]+$/i, ''))} cover?</button>`).join('');
-  // A line of flow from the question to the highlighted page: drawn once when the page opens, then still.
-  const flow = `<svg class="flow" viewBox="0 0 520 120" aria-hidden="true">
-    <path class="run" pathLength="1" d="M40 62H250c8 0 12 4 12 12v6c0 8 4 12 12 12h116"/>
-    <circle class="qn" cx="22" cy="62" r="17"/><text class="ql" x="22" y="66.5">Q</text>
-    <g class="bal" style="--d:420ms"><circle cx="128" cy="62" r="10"/><text x="128" y="66">1</text></g>
-    <g class="bal" style="--d:640ms"><circle cx="322" cy="92" r="10"/><text x="322" y="96">2</text></g>
-    <g class="pg" style="--d:560ms"><path d="M408 12h64l18 18v84h-82z"/><path class="hair" d="M472 12v18h18M416 96h66M448 96v18"/>
-      <path class="hair" d="M418 34h40M418 44h56M418 54h50M418 76h52M418 86h34"/><rect class="hl" x="414" y="58" width="68" height="13" rx="2"/></g>
-    <circle class="end" cx="398" cy="92" r="6"/><path class="tick" pathLength="1" d="M455 104l5 5 10-11"/></svg>`;
-  return `<div class="hero${enter(heroAt)}">${flow}
-    <h1>Ask the <em>standards</em>.<br>Check the <em>source</em>.</h1>
-    <p>Answers come only from your own documents${lib ? ` (${lib.documents} in the library, ${lib.chunks} sections read)` : ''}. The page behind each answer opens beside it, highlighted. When a value is not certain, you are told so instead of being given a number.</p>
-    ${starts ? '<h2>Start with</h2><div class="starts">' + starts + '</div>' : ''}</div>`;
+  const docs = lib?.docs || [], name = (d) => esc(d.name.replace(/\.[a-z]+$/i, '')), t = document.documentElement.dataset.theme;
+  const sheets = docs.slice(0, 4).map((d) => `<button class="sheetlet" data-q="What does ${name(d)} cover?" title="Ask what ${name(d)} covers"><span class="pg ${d.kind}">${d.kind === 'pdf' ? `<img alt="" loading="lazy" src="api/docs/${d.id}/page/1.png?small=1">` : ''}</span><b>${name(d)}</b><small>${esc(d.kind.toUpperCase())}, ${d.pages} page${d.pages === 1 ? '' : 's'}</small></button>`).join('');
+  return `<div class="hero${enter(heroAt)}"><div class="scene" aria-hidden="true"><img src="img/home-${t}-off.webp" alt=""><svg viewBox="0 0 1720 1180"><defs><mask id="run" maskUnits="userSpaceOnUse" x="0" y="0" width="1720" height="1180"><path pathLength="1" d="${RUN}"/><rect x="1330" y="330" width="390" height="520"/></mask></defs><image href="img/home-${t}-on.webp" width="1720" height="1180" mask="url(#run)"/></svg></div>
+    <div class="pitch"><h1>Ask the standards.<br><em>Check the source.</em></h1>
+    <p>Every answer comes from your own documents, and the page it came from opens beside it.</p></div>
+    ${sheets ? `<div class="shelf"><h2>${lib.documents} document${lib.documents === 1 ? '' : 's'} on the shelf</h2><div class="row4">${sheets}</div></div>` : ''}</div>`;
 }
 function render(move = true) {
   const t = $('thread');
@@ -252,10 +249,10 @@ function turnHtml(idx, qn) {
   const { text, follow } = split(bot.content || ''), live = bot.stages && last && busy, doubt = bot.none || bot.held;
   const shown = bot.direct ? text.replace(/\n+Table row:[\s\S]*$/, '') : text;
   let a = '';
-  if (live) a += pipeHtml(bot.stages, bot.stage, clockText(bot.secs || 0), filled(bot.secs || 0)) + `<div class="doing" id="doing">${esc(bot.trace?.at(-1)?.t || '')}</div>`;
+  if (live) a += pipeHtml(bot.stages, bot.stage, clockText(bot.secs || 0), bot.stage === 2 ? +filled(bot.secs || 0) : 0) + `<div class="doing" id="doing">${esc(bot.trace?.at(-1)?.t || '')}</div>`;
   else if (text) {
     const open = bot.held && (bot.evidence?.[0]?.n || bot.sources?.[0]?.n);
-    a += `<div class="card${doubt ? ' none' : ''}${enter(bot.at)}" data-i="${i}">${bot.held ? '<h3>Not certain. Read the page.</h3>' : bot.none ? '<h3>Not in the library</h3>' : ''}${answerHtml(bot, shown)}${open ? `<button class="cta" data-i="${i}" data-n="${open}">Open the page</button>` : ''}</div>`;
+    a += `<div class="card${bot.held ? ' hold' : bot.none ? ' none' : bot.choice ? ' plain' : ' plate'}${enter(bot.at)}" data-i="${i}">${bot.held ? '<h3><b>Hold</b>Not certain. Read the page.</h3>' : bot.none ? '<h3>Not in the library</h3>' : ''}${answerHtml(bot, shown)}${open ? `<button class="cta" data-i="${i}" data-n="${open}">Open the page</button>` : ''}${bot.direct && bot.evidence?.length ? rowHtml(bot.evidence[0], i) : ''}</div>`;
   }
   if (text && !live && bot.unverified && !bot.cut) {
     const many = (l) => l.length > 1, these = (l) => (many(l) ? 'these values' : 'this value');
@@ -267,7 +264,7 @@ function turnHtml(idx, qn) {
     }
   }
   if (bot.error) a += `<div class="err">${esc(bot.error)}</div>`;
-  if (bot.evidence?.length && !bot.none) a += bot.evidence.map((e) => rowHtml(e, i)).join('');
+  if (bot.evidence?.length && !bot.none && (live || !bot.direct)) a += bot.evidence.map((e) => rowHtml(e, i)).join('');
   if (bot.sources?.length) a += `<div class="refs"><h3>${doubt ? 'Closest pages' : 'Sources'}</h3>` + bot.sources.map((s) =>
     `<button class="slip${s === activeSrc ? ' on' : ''}" data-i="${i}" data-n="${s.n}" title="${esc(s.doc)}"><span class="n">${s.n}</span><b>${esc(s.doc.replace(/\.[a-z]+$/i, ''))}</b><span>${esc(s.loc)}</span></button>`).join('') + '</div>';
   if (text && !live && bot.english) a += `<details class="meta"><summary>English original</summary><div class="card">${md(bot.english)}</div></details>`;
@@ -429,7 +426,8 @@ async function ask(q, forceServer = false) {
   const started = Date.now();
   tick = setInterval(() => {
     bot.secs = Math.round((Date.now() - started) / 1000); const c = document.querySelector('.turn:last-child .clock'); if (!c || document.hidden) return;
-    c.innerHTML = clockText(bot.secs); c.parentElement.style.setProperty('--p', filled(bot.secs));
+    const f = +filled(bot.secs), k = bot.stage; c.querySelector('b').textContent = bot.secs + ' s'; c.querySelector('g').style.transform = `rotate(${Math.round(Math.min(1.15, bot.secs / usual()) * 235 - 135)}deg)`;
+    c.parentElement.style.setProperty('--p', MARKS[k] + (MARKS[k + 1] - MARKS[k]) * (k === 2 ? f : .5));
   }, 1000);
   try {
     const useLocal = !forceServer && local && ['ready', 'running', 'starting'].includes(local.state);
@@ -619,7 +617,7 @@ function paintDesk() {
   $('deskSummary').textContent = `${s.documents} documents · ${s.chunks} sections read · version ${s.version} · engineers' PCs connect to ${s.address}`;
   const log = Object.fromEntries((s.index.log || []).map((e) => [e.name, e]));
   let prog = jobs.map((j) => `<div class="job ${j.state}"><span>${esc(j.name)}</span><div class="bar"><i style="width:${j.pct}%"></i></div><span>${j.state === 'err' ? esc(j.msg) : j.pct < 100 ? j.pct + '%' : 'received'}</span></div>`).join('');
-  if (s.index.state !== 'idle') prog += pipeHtml(['Receive', 'Read', 'Index', 'Ready'], s.index.state === 'embedding' ? 2 : 1, `${s.index.done} of ${s.index.total}`, s.index.total ? (s.index.done / s.index.total).toFixed(2) : 0) +
+  if (s.index.state !== 'idle') prog += pipeHtml(['Receive', 'Read', 'Index', 'Ready'], s.index.state === 'embedding' ? 2 : 1, `<b>${s.index.done} of ${s.index.total}</b>`, s.index.total ? (s.index.done / s.index.total).toFixed(2) : 0) +
     `<div class="job"><span>${esc(s.index.current ? (s.index.state === 'checking' ? 'checking ' : '') + s.index.current : s.index.state === 'checking' ? 'checking for new and changed files' : 'building the meaning index')}</span></div>`;
   put($('register'), docs.length ? `<table><thead><tr><th>No.</th><th></th><th>Document</th><th>Type</th><th>Pages</th><th>Passages</th><th>Tables</th><th></th></tr></thead><tbody>` +
     docs.map((d, i) => `<tr data-id="${d.id}" class="${inspecting === d.id ? 'sel' : ''}"><td class="mono">${pad(i + 1)}</td><td><i class="led ${log[d.name]?.error ? 'bad' : d.note || !d.chunks ? 'busy' : 'ok'}" title="${log[d.name]?.error ? 'Could not be read' : d.note || !d.chunks ? 'Check: ' + esc(d.note || 'no text found') : 'Read'}"></i></td><td class="nm">${esc(d.name)}${d.folder ? `<small style="color:var(--mute)">${d.linked ? 'linked: ' : ''}${esc(d.folder)}</small>` : ''}${d.note ? `<small>${esc(d.note)}</small>` : ''}${log[d.name]?.error ? `<small>${esc(log[d.name].error)}</small>` : ''}</td><td class="mono">${esc(d.kind.toUpperCase())}</td><td class="mono">${d.pages}</td><td class="mono">${d.chunks}</td><td class="mono">${d.tables}</td><td>${admin && !d.linked ? '<button class="rm" title="Remove from the library">Remove</button>' : ''}</td></tr>`).join('') + '</tbody></table>'
@@ -734,6 +732,6 @@ document.addEventListener('click', async (e) => {
 });
 if (shell) { paintUpdate(); setInterval(paintUpdate, 60000); }
 
-renderChats(); render(); poll(); pollLocal();
+window.dxReady = true; renderChats(); render(); poll(); pollLocal();
 loadChats().then(() => { renderChats(); render(); });
 if (location.hash === '#desk') openDesk();
