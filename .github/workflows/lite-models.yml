@@ -1,0 +1,45 @@
+name: Lite models
+# Test only: small models against the 68 questions, with the memory they really take. Not for merging.
+on:
+  push: {branches: ["claude/lite-models"]}
+permissions: {contents: read}
+jobs:
+  lite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: qwen2.5-1.5b-Q4_K_M-now, repo: Qwen/Qwen2.5-1.5B-Instruct-GGUF, pat: "q4_k_m", ctx: 8192}
+          - {label: qwen2.5-1.5b-Q4_K_M, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "Q4_K_M", ctx: 3072}
+          - {label: qwen2.5-1.5b-IQ4_XS, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "IQ4_XS", ctx: 3072}
+          - {label: qwen2.5-1.5b-Q3_K_L, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "Q3_K_L", ctx: 3072}
+          - {label: qwen2.5-1.5b-Q3_K_M, repo: bartowski/Qwen2.5-1.5B-Instruct-GGUF, pat: "Q3_K_M", ctx: 3072}
+          - {label: qwen3.5-0.8b-Q4_K_M, repo: unsloth/Qwen3.5-0.8B-GGUF, pat: "Q4_K_M", ctx: 3072}
+          - {label: qwen3.5-0.8b-Q8_0, repo: unsloth/Qwen3.5-0.8B-GGUF, pat: "Q8_0", ctx: 3072}
+          - {label: granite-4.0-h-1b-Q4_K_M, repo: ibm-granite/granite-4.0-h-1b-GGUF, pat: "Q4_K_M", ctx: 3072}
+          - {label: qwen2.5-0.5b-Q8_0, repo: Qwen/Qwen2.5-0.5B-Instruct-GGUF, pat: "q8_0", ctx: 3072}
+          - {label: gemma-3-1b-Q4_K_M, repo: bartowski/google_gemma-3-1b-it-GGUF, pat: "Q4_K_M", ctx: 3072}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q -r requirements.txt
+      - name: Get the model and the pinned runner
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          mkdir rt && gh release download b12606 -R ggml-org/llama.cpp -p '*bin-ubuntu-x64.*' -D rt
+          cd rt && for f in *.zip; do [ -f "$f" ] && unzip -q "$f"; done; for f in *.tar.gz; do [ -f "$f" ] && tar xzf "$f"; done; cd ..
+          FILE=$(curl -s "https://huggingface.co/api/models/${{ matrix.repo }}" | python -c "import json,sys; print(next(s['rfilename'] for s in json.load(sys.stdin)['siblings'] if '${{ matrix.pat }}.gguf' in s['rfilename'] and 'mmproj' not in s['rfilename']))")
+          echo "FILE $FILE"; curl -sSL --fail --retry 3 -o model.gguf "https://huggingface.co/${{ matrix.repo }}/resolve/main/$FILE"; ls -la model.gguf
+      - name: Ask, two threads as on an office PC
+        env: {LIBRARY_DIR: "${{ github.workspace }}/evallib", DATA_DIR: "${{ github.workspace }}/evalkb", EVAL_MODE: local}
+        run: |
+          python eval/make_corpus.py evallib --traps
+          BIN=$(realpath "$(find rt -name llama-server -type f | head -1)"); chmod +x "$BIN"
+          LD_LIBRARY_PATH=$(dirname "$BIN") "$BIN" -m model.gguf -c ${{ matrix.ctx }} --port 8719 -t 2 -b 256 -ub 256 --no-repack -np 1 -cram 0 --reasoning-budget 0 > llama.log 2>&1 &
+          for i in $(seq 120); do curl -sf http://127.0.0.1:8719/health > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8719/health || { tail -20 llama.log; exit 1; }
+          python eval/run_eval.py http://127.0.0.1:8719 ${{ matrix.label }}
+          PID=$(pgrep -f 'llama-server -m' | head -1); echo "LITE|${{ matrix.label }}|peak MB $(awk '/VmHWM/{print int($2/1024)}' /proc/$PID/status)|own MB $(awk '/RssAnon/{print int($2/1024)}' /proc/$PID/status)|file MB $(( $(stat -c %s model.gguf) / 1048576 ))"
