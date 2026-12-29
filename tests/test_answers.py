@@ -636,3 +636,39 @@ def test_both_ends_of_a_range_have_its_unit():
     assert not shown("It is 40 percent [1].", "Maximum relative humidity for coating?", [t])
     assert shown("It is 85 percent [1].", "Maximum relative humidity for coating?", [t])
     assert shown("It is 40 to 75 microns [1].", "What surface profile is required?", [t])
+
+
+VAGUE_HOLD = chunk(table(("Tank diameter (m)", "Hold time (h)", "Settlement points"), ("Up to 15", "24", "8"), ("Above 15", "48", "16")), "5.3 HYDROSTATIC TESTING")
+VAGUE_SPAN = chunk(table(("Pipe size (inch)", "Span (m)"), ("4", "4.3"), ("6", "5.2")), "Pipe support spacing")
+VAGUE_MAXSPAN = chunk(table(("Pipe size (inch)", "Maximum span (m)"), ("4", "4.3"), ("6", "5.2")), "Pipe support spacing")
+VAGUE_GUIDE = chunk("Vertical pipe runs shall be guided at intervals not exceeding 6 m. The first guide shall be within 1.5 m of the top elbow. "
+              "The test pressure shall be held for 2 hours.", "Guides", "text")
+VAGUE_HUMID = chunk("Coating shall not be applied when relative humidity is above 85 percent. Water temperature shall not be less than 5 C.", "Coating", "text")
+
+
+@pytest.mark.parametrize("answer,q,src,ok", [
+    ("For smaller tanks, the hydrotest hold time is typically less than 48 hours [1].",
+     "What is the hydrotest hold time for a tank above 15 m diameter and what about smaller ones?", VAGUE_HOLD, False),
+    ("The hold time is more than 48 hours [1].", "Hydrotest hold time for a tank above 15 m diameter?", VAGUE_HOLD, False),
+    ("The hold time is up to 24 hours [1].", "Hydrotest hold time for a tank up to 15 m diameter?", VAGUE_HOLD, False),
+    ("The hold time is not more than 24 hours [1].", "Hydrotest hold time for a 10 m tank?", VAGUE_HOLD, False),
+    ("The hold time is about 24 hours [1].", "Hydrotest hold time for a 10 m tank?", VAGUE_HOLD, False),
+    ("The hold time is 24 hours or more [1].", "Hydrotest hold time for a 10 m tank?", VAGUE_HOLD, False),
+    ("The hold time is 24 hours for tanks up to 15 m [1].", "Hydrotest hold time for a 10 m tank?", VAGUE_HOLD, True),
+    ("For a tank above 15 m diameter the hold time is 48 hours [1].", "Hydrotest hold time for a tank above 15 m diameter?", VAGUE_HOLD, True),
+    ("There are 8 settlement points around the tank shell [1].", "How many settlement points for a 10 m tank?", VAGUE_HOLD, True),
+    ("The span is less than 5.2 m [1].", "Support span for 6 inch pipe?", VAGUE_SPAN, False),
+    ("The span is 5.2 m [1].", "Support span for 6 inch pipe?", VAGUE_SPAN, True),
+    ("The span is up to 5.2 m [1].", "Maximum support span for 6 inch pipe?", VAGUE_SPAN, True),
+    ("The span is up to 5.2 m [1].", "Support span for 6 inch pipe?", VAGUE_MAXSPAN, True),
+    ("The span is at least 5.2 m [1].", "Support span for 6 inch pipe?", VAGUE_MAXSPAN, False),
+    ("Guide it at intervals not exceeding 6 m [1].", "How often are vertical runs guided?", VAGUE_GUIDE, True),
+    ("Guide it every 6 m at most [1].", "How often are vertical runs guided?", VAGUE_GUIDE, True),
+    ("Guide it at intervals of at least 6 m [1].", "How often are vertical runs guided?", VAGUE_GUIDE, False),
+    ("It must be within 1.5 m of the top elbow [1].", "Where is the first guide placed?", VAGUE_GUIDE, True),
+    ("Hold the pressure for less than 2 hours [1].", "How long is the test pressure held?", VAGUE_GUIDE, False),
+    ("Hold the pressure for 2 hours [1].", "How long is the test pressure held?", VAGUE_GUIDE, True),
+    ("Humidity must be below 85 percent [1].", "What humidity is allowed for coating?", VAGUE_HUMID, True),
+    ("Water must be at least 5 C [1].", "What water temperature is needed?", VAGUE_HUMID, True)])
+def test_exact_values_are_never_blurred(answer, q, src, ok):
+    assert shown(answer, q, [src]) is ok

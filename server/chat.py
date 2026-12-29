@@ -294,6 +294,7 @@ def verify(answer, grounding_text, question=""):
         row = grounding.unplaced(text, grounding_text, question) + grounding.mixed_up(text, grounding_text, question)
         column = grounding.wrong_place(text, grounding_text, question) + grounding.wrong_passage(text, grounding_text, question)
     unclear = grounding.unclear_sign(question) and re.search(r"\d", grounding._answer_body(text))
+    blurred = grounding.vague(text, grounding_text, question)
     left_out = grounding.excluded(grounding_text, question)
     reason = ("it contained a value that is not in the documents" if unverified else
               "it used a table row that does not match the question" if row else
@@ -303,6 +304,7 @@ def verify(answer, grounding_text, question=""):
               "it used a rule whose condition is not in your question: \u201c%s\u201d" % wrongly[0] if wrongly else
               "it gave a value in a different unit from the document (%s)" % ", ".join(units) if units else
               "your question leaves something out (\u201c%s\u201d), which I cannot check against a table" % left_out if left_out else
+              "it was vague about an exact value (%s)" % ", ".join(blurred) if blurred else
               "I cannot tell whether the dash in your question is a minus sign" if unclear else "")
     if not text:
         reason = "the model gave no answer"
