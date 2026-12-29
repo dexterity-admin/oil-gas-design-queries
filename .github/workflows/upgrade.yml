@@ -7,17 +7,18 @@ jobs:
   upgrade:
     runs-on: windows-latest
     timeout-minutes: 40
-    env: {PYTHONUTF8: "1", RUN: "52312477146", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    strategy: {fail-fast: false, matrix: {include: [{old: 1.0.20, model: q4_k_m}, {old: 1.0.35, model: Q3_K_M-e4}]}}
+    env: {PYTHONUTF8: "1", RUN: "52458169221", OLD: "${{ matrix.old }}", OLDMODEL: "${{ matrix.model }}", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
     defaults: {run: {shell: bash}}
     steps:
       - uses: actions/checkout@v4
-        with: {ref: feat/fast-safe-answers}
+        with: {ref: fix/vague-answers}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: |
           pip install -q -r requirements.txt; python eval/make_corpus.py corpus --traps
-          gh release download v1.0.20 -p '*Setup.exe' -D old; gh run download $RUN -n installers -D new; ls -la old new
-      - name: Install 1.0.20 as a user would, with a document, a chat and its model
+          gh release download v$OLD -p '*Setup.exe' -D old; gh run download $RUN -n installers -D new; ls -la old new
+      - name: Install the earlier version as a user would, with a document, a chat and its model
         run: |
           cat > lib.sh <<'S'
           A=http://127.0.0.1:8720; L=http://127.0.0.1:8700
@@ -32,14 +33,14 @@ jobs:
           for f in "DDS-ME-020 Bolt Torque Chart.xlsx" "DDS-ST-001 Tank Design Basis.pdf"; do curl -sf -X PUT --data-binary "@corpus/$f" "$L/api/admin/files/${f// /%20}"; done
           setup old/DexMentorAsk-Setup.exe
           "$LOCALAPPDATA/Programs/DexMentor Ask/DexMentorAsk.exe" --no-window & up $A/local/status; sleep 10
-          must "$(curl -s $A/local/status)" '"version": ?"1.0.20"'
+          must "$(curl -s $A/local/status)" "\"version\": ?\"$OLD\""
           curl -sf -X PUT -H 'Content-Type: application/json' --data '{"chats":[{"id":"c1","title":"Before the update","updated":1,"messages":[{"role":"user","content":"hold time?"},{"role":"assistant","content":"48 hours [1]","sources":[{"n":1,"doc":"x.pdf","loc":"Page 1"}]}]}],"current":"c1"}' $A/local/chats
-          model click; must "$(ls "$LOCALAPPDATA/DexMentor/models")" 'q4_k_m'
+          model click; must "$(ls "$LOCALAPPDATA/DexMentor/models")" "$OLDMODEL"
       - name: Update Ask first, while it runs, against the old Library
         run: |
           . ./lib.sh
           setup new/DexMentorAsk-Setup.exe /UPDATE=1; sleep 8; up $A/local/status
-          S=$(curl -s $A/local/status); echo "$S"; grep -q '"version": *"1.0.20"' <<<"$S" && { echo "FAIL still 1.0.20"; exit 1; }
+          S=$(curl -s $A/local/status); echo "$S"; grep -q "\"version\": *\"$OLD\"" <<<"$S" && { echo "FAIL still $OLD"; exit 1; }
           must "$(curl -s $A/local/chats)" 'Before the update'
           must "$(curl -s $A/)" 'Dex[Mm]entor|DEXMENTOR'
           for i in $(seq 20); do curl -s $A/local/status | grep -qE '"server_url": ?"http' && break; sleep 3; done
@@ -53,7 +54,7 @@ jobs:
           . ./lib.sh
           D=$(curl -s $L/api/status | grep -oE '"documents":[0-9]+' | head -1); echo "before: $D"
           setup new/DexMentorLibrary-Setup.exe /UPDATE=1; sleep 5; up $L/api/status
-          S=$(curl -s $L/api/status); echo "${S:0:300}"; grep -q '"version":"1.0.20"' <<<"$S" && { echo "FAIL still 1.0.20"; exit 1; }
+          S=$(curl -s $L/api/status); echo "${S:0:300}"; grep -q "\"version\":\"$OLD\"" <<<"$S" && { echo "FAIL still $OLD"; exit 1; }
           must "$S" "$D"
           for q in 'What is the hydrotest hold time for a tank above 15 m diameter?' 'What torque should I use for M20 bolts on a 300# flange?'; do ask "$q" | cut -c1-300; echo; done
           must "$(ask 'What torque should I use for M20 bolts on a 300# flange?')" '\*\*215\*\*'
@@ -62,8 +63,8 @@ jobs:
           [ "$(tasklist //FI "IMAGENAME eq DexMentorAsk.exe" //NH | grep -c DexMentorAsk)" = 1 ] || { echo "FAIL more than one Ask"; exit 1; }
           [ "$(tasklist //FI "IMAGENAME eq DexMentorLibrary.exe" //NH | grep -c DexMentorLibrary)" = 1 ] || { echo "FAIL more than one Library"; exit 1; }
           echo UPGRADE TEST PASSED
-      - name: Roll back to 1.0.20 over the new version
+      - name: Roll back over the new version
         run: |
           . ./lib.sh
           setup old/DexMentorAsk-Setup.exe /UPDATE=1; sleep 8; up $A/local/status
-          must "$(curl -s $A/local/status)" '"version": ?"1.0.20"'; must "$(curl -s $A/local/chats)" 'Before the update'
+          must "$(curl -s $A/local/status)" "\"version\": ?\"$OLD\""; must "$(curl -s $A/local/chats)" 'Before the update'
