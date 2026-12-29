@@ -1175,6 +1175,48 @@ def _measured(text):
             re.finditer(r"(?<![\w.])(\d+(?:\.\d+)?)\s*-?\s*(?:degrees\s+)?([a-zA-Z%°\"µ]+)", _frac(text))]
 
 
+_UPPER = (r"(?:less|lower|smaller|shorter|fewer|lighter|thinner|narrower) than|below|under|up to|at most|within|exceed(?:s|ed|ing)?"
+          r"|max(?:imum)?|upper limit|limited to|or less|or below|or under|or smaller|limit|allowable|permissible|tolerance|<|\u2264")
+_LOWER = (r"(?:more|greater|higher|larger|bigger|longer|heavier|thicker|wider) than|above|over|at least|exceed(?:s|ed|ing)?|beyond"
+          r"|min(?:imum)?|lower limit|or more|or above|or over|or greater|or larger|tolerance|>|\u2265")
+_ABOUT = r"about|around|approx(?:imately|\.)?|roughly|nearly|almost|typically|usually|generally|normally|often|~"
+_LINK = r"(?:\s+(?:or equal to|a|an|the|of|is|be))*\s*"
+
+
+def vague(answer, source_text, question):
+    """Exact values blurred by the model: "typically less than 48 hours" where the table says 48. A limit may be given
+    only where the document (or the question) speaks of a limit in the same direction."""
+    text, asked = bounds(_answer_body(answer)), bounds(question)
+    # "not exceeding" became "up to"; an "exceeding" that is left means more than.
+    upper, lower = _UPPER.replace(r"|exceed(?:s|ed|ing)?", ""), _LOWER
+    mine = {abs(v) for v, _, _ in _numbers(_frac(question))}
+    places = []  # (the words that go with it, its numbers)
+    for b in _source_blocks(source_text):
+        head, _, rest = b.partition("\n")
+        places += [(_title(head) + " " + h + " " + v, v) for h, v in _cells(rest)]
+        prose = "\n".join(ln for ln in rest.splitlines() if not ln.startswith("- "))
+        places += [(s, s) for s in re.split(r"(?<=[.;])\s+|\n+", prose)]
+    places = [(bounds(words), {abs(x) for x, _, _ in _numbers(_frac(v))}) for words, v in places]
+    out = []
+    for words, before, after in ((upper, r"(?:less|lower|smaller|shorter|fewer|lighter|thinner|narrower) than|below|under|up to|at most|max(?:imum)?|<|\u2264",
+                                  r"or less|or below|or under|or smaller|max(?:imum)?|at most"),
+                                 (lower, r"(?:more|greater|higher|larger|bigger|longer|heavier|thicker|wider) than|above|over|at least|exceeding|beyond|min(?:imum)?|>|\u2265",
+                                  r"or more|or above|or over|or greater|or larger|min(?:imum)?|at least"),
+                                 (_ABOUT, _ABOUT, r"or so|approximately|approx")):
+        has = re.compile(r"(?i)(?<![a-z])(?:%s)(?![a-z])" % words)
+        found = re.findall(r"(?i)(?<![a-z])(?:%s)%s(%s)(?![\d.]*\d)" % (before, _LINK, NUM), text)
+        found += re.findall(r"(?i)(?<![\w.])(%s)\s*(?:[a-z%%\u00b0]+\s+){0,2}(?:%s)(?![a-z])" % (NUM, after), text)
+        # "above 15 m" in a question says which row; only "maximum", "limit" and the like ask for a limit.
+        if words != _ABOUT and re.search(r"(?i)\b(?:max|min|maximum|minimum|limits?|allowed|allowable|permissible|highest|lowest|at (?:most|least))\b", asked):
+            continue
+        for n in found:
+            v = abs(_num(n))
+            near = [w for w, nums in places if v in nums]
+            if v not in mine and near and not any(has.search(w) or words != _ABOUT and re.search(r"(?i)\b(?:not|no|never|avoid)\b", w) for w in near):
+                out.append(n)
+    return list(dict.fromkeys(out))
+
+
 def wrong_units(answer, source_text):
     """Values given in another unit than the document's: 3.225 inches where the table is in metres."""
     known = {}
